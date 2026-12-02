@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0e0f">
+<title>Meter</title>
+<style>
+  :root{
+    --bg:#0e0e0f; --panel:#161618; --line:#2a2a2e; --text:#ece6d8; --dim:#8d887d;
+    --accent:#e8b04a; --red:#e5483b; --green:#86c286;
+    --mono: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior:none}
+  body{display:flex; flex-direction:column; padding:10px 10px calc(10px + env(safe-area-inset-bottom)); gap:10px; min-height:100%}
+
+  header{display:flex; gap:8px; align-items:center}
+  #startBtn{flex:1; height:52px; border:0; border-radius:10px; background:var(--accent); color:#1a1408;
+    font-size:18px; font-weight:800; letter-spacing:.12em}
+  #startBtn.on{background:#2a2a2e; color:var(--text); box-shadow: inset 0 0 0 2px var(--red)}
+  .small{height:34px; border:1px solid var(--line); background:var(--panel); color:var(--dim);
+    border-radius:8px; font-size:12px; padding:0 8px}
+  #devSel{max-width:34vw}
+  #status{font:11px var(--mono); color:var(--dim); min-height:14px; margin-top:-4px}
+
+  .main{display:flex; flex-direction:column; gap:10px; flex:1}
+  .panel{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:8px}
+
+  /* meter + gain */
+  .meterRow{display:flex; gap:8px; height:44vh; min-height:280px}
+  #meterCv{flex:1 1 0; min-width:0; width:0; height:100%; display:block}
+  .gainRow{display:flex; align-items:center; gap:6px}
+  .gainRow .gbtn{width:40px; flex:none}
+  .gainRow #gainVal{width:58px; flex:none}
+  .gainRow .lbl{flex:none}
+  .gainRow .lbl{font-size:10px; color:var(--dim); letter-spacing:.15em}
+  #gainVal{font:700 15px var(--mono); color:var(--accent); background:#0b0b0c; border:1px solid var(--line);
+    border-radius:6px; width:100%; text-align:center; padding:5px 0}
+  #gain{flex:1; min-width:0; accent-color:var(--accent)}
+  .gbtn{width:100%; height:30px; border:1px solid var(--line); background:#0b0b0c; color:var(--text);
+    border-radius:6px; font-size:16px}
+
+  /* readouts */
+  table{width:100%; border-collapse:separate; border-spacing:4px; font-family:var(--mono)}
+  th{font:600 10px system-ui; color:var(--dim); letter-spacing:.12em; text-align:left; padding-left:2px}
+  th.c{text-align:center}
+  td.num{background:#0b0b0c; border:1px solid var(--line); border-radius:6px; text-align:center;
+    font-size:20px; font-weight:700; padding:6px 0; font-variant-numeric:tabular-nums}
+  td.num.clip{color:var(--red); border-color:var(--red)}
+  td.num.hold{color:var(--accent)}
+  .corr{display:flex; align-items:center; gap:8px; padding:2px 0}
+  .cbar{flex:1; height:16px; position:relative; border-radius:4px; border:1px solid var(--line);
+    background:linear-gradient(90deg,#4a2320 0%,#1b1b1d 50%,#24402a 100%)}
+  .cbar::after{content:""; position:absolute; left:50%; top:0; bottom:0; width:1px; background:#55524c}
+  .cbar span{position:absolute; top:-3px; bottom:-3px; width:4px; margin-left:-2px; left:50%; background:var(--accent); border-radius:2px; display:none}
+  .corr b{font:700 18px var(--mono); width:58px; text-align:right; font-variant-numeric:tabular-nums}
+  .corr b.bad{color:var(--red)}
+  .mixHead{display:flex; align-items:center; gap:8px; margin-bottom:4px}
+  .mixHead .t{font:700 12px system-ui; letter-spacing:.15em; color:var(--dim)}
+  .mixHead .sub{flex:1; font-size:11px; color:var(--dim)}
+  #mixTbl td{padding:0}
+  #mixTbl .cdot{width:30px; height:40px; border:0; background:none; font-size:22px; padding:0}
+  #mixTbl .mname{width:100%; height:40px; border:1px solid var(--line); background:#0b0b0c; color:var(--text);
+    border-radius:6px; font:600 14px system-ui; text-align:left; padding:0 10px}
+  #mixTbl .mname:active{border-color:var(--accent)}
+  #mixTbl .tg{font:12px var(--mono); color:var(--dim); text-align:center; white-space:nowrap; padding:0 4px}
+  #mixTbl .mv{font:700 18px var(--mono); text-align:right; width:64px; font-variant-numeric:tabular-nums}
+  #mixTbl .ad{font:700 14px var(--mono); text-align:right; width:72px; white-space:nowrap}
+  .ok{color:var(--green)} .off{color:var(--accent)}
+  .rowBtns{display:flex; gap:6px; margin-top:4px}
+  .rowBtns button{flex:1}
+  .rowBtns button.act{color:var(--accent); border-color:var(--accent)}
+
+  /* spectrum */
+  #specCv{width:100%; height:42vh; min-height:240px; display:block; touch-action:none}
+  .lowPeak{font:600 14px var(--mono); padding:6px 4px 2px; display:flex; justify-content:space-between; gap:8px}
+  .lowPeak span.k{color:var(--dim); font:600 10px system-ui; letter-spacing:.12em}
+  .bands{display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-top:6px}
+  .band{background:#0b0b0c; border:1px solid var(--line); border-radius:6px; text-align:center; padding:4px 0}
+  .band .k{font:600 9px system-ui; color:var(--dim); letter-spacing:.12em}
+  .band .v{font:700 15px var(--mono)}
+
+  @media (orientation:landscape) and (min-width:700px){
+    .main{flex-direction:row}
+    .main > .col{flex:1; display:flex; flex-direction:column; gap:10px}
+    .meterRow{height:58vh}
+    #specCv{height:55vh}
+  }
+</style>
+</head>
+<body>
+<header>
+  <button id="startBtn">START</button>
+  <select id="srcSel" class="small"><option value="usb">USB (SP)</option><option value="move">Move (wifi)</option></select>
+  <button id="refreshBtn" class="small" title="Zoek apparaten">⟳</button>
+  <select id="devSel" class="small"><option value="">Standaard input</option></select>
+</header>
+<div id="status">Kies de bron en druk START.</div>
+
+<div class="main">
+  <div class="col">
+    <div class="panel gainRow">
+      <span class="lbl">GAIN</span>
+      <button class="gbtn" id="gDn">−</button>
+      <input id="gain" type="range" min="-24" max="24" step="0.5" value="0">
+      <button class="gbtn" id="gUp">+</button>
+      <div id="gainVal">0.0</div>
+      <button class="gbtn" id="g0" style="font-size:11px">0 dB</button>
+    </div>
+    <div class="panel" id="readouts">
+      <table>
+        <tr><th></th><th class="c">L</th><th class="c">R</th></tr>
+        <tr><th>RMS</th><td class="num" id="rmsL">−∞</td><td class="num" id="rmsR">−∞</td></tr>
+        <tr><th>RMS INT</th><td class="num hold" id="rmsIntL">−∞</td><td class="num hold" id="rmsIntR">−∞</td></tr>
+        <tr><th>RMS MAX</th><td class="num hold" id="rmsMaxL">−∞</td><td class="num hold" id="rmsMaxR">−∞</td></tr>
+        <tr><th>PEAK MAX</th><td class="num hold" id="pkMaxL">−∞</td><td class="num hold" id="pkMaxR">−∞</td></tr>
+        <tr><th>CREST</th><td class="num hold" id="crL">–</td><td class="num hold" id="crR">–</td></tr>
+        <tr><th>CORR</th><td colspan="2"><div class="corr"><div class="cbar"><span id="cm0"></span></div><b id="cv0">–</b></div></td></tr>
+        <tr><th>CORR &lt;150</th><td colspan="2"><div class="corr"><div class="cbar"><span id="cm1"></span></div><b id="cv1">–</b></div></td></tr>
+      </table>
+      <div class="rowBtns">
+        <button class="small" id="resetBtn">RESET MAX</button>
+        <button class="small" id="aesBtn">RMS +3 dB (AES)</button>
+      </div>
+    </div>
+    <div class="panel" id="mixPanel">
+      <div class="mixHead"><span class="t">MIX</span><span class="sub">t.o.v. kick · tik op naam = opslaan · ● = curve aan/uit</span><button class="small" id="mixClear">WIS</button></div>
+      <table id="mixTbl"></table>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="panel">
+      <canvas id="specCv"></canvas>
+      <div class="lowPeak"><span class="k">LOW PEAK</span><span id="lowPeak">–</span></div>
+      <div class="bands">
+        <div class="band"><div class="k">SUB 20–60</div><div class="v" id="bSub">–</div></div>
+        <div class="band"><div class="k">LOW 60–250</div><div class="v" id="bLow">–</div></div>
+        <div class="band"><div class="k">MID 250–2k</div><div class="v" id="bMid">–</div></div>
+        <div class="band"><div class="k">HIGH 2k–20k</div><div class="v" id="bHigh">–</div></div>
+      </div>
+      <div class="rowBtns">
+        <button class="small" id="tiltBtn">TILT 4.5 dB/oct</button>
+        <button class="small" id="holdBtn">HOLD</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------- AudioWorklet: sample-accurate peak + 300 ms sliding-window RMS ----------
+const WORKLET = `
+class MeterProc extends AudioWorkletProcessor {
+  constructor(){
+    super();
+    this.win = Math.max(1, Math.round(0.3 * sampleRate / 128));
+    this.sq = [new Float64Array(this.win), new Float64Array(this.win)];
+    this.pk = [new Float32Array(this.win), new Float32Array(this.win)];
+    this.sum = [0, 0]; this.i = 0; this.inst = [0, 0]; this.cnt = 0; this.n = 0; this.intS = [0, 0]; this.intN = [0, 0];
+    this.postEvery = Math.max(1, Math.round(0.016 * sampleRate / 128));
+    this.cr = []; for (let q = 0; q < 6; q++) this.cr.push(new Float64Array(this.win)); // LR,LL,RR full + low
+    this.cs = new Float64Array(6);
+    this.lpa = 1 - Math.exp(-2 * Math.PI * 150 / sampleRate); this.lp = new Float64Array(4);
+  }
+  process(inputs){
+    const inp = inputs[0];
+    if (!inp || inp.length === 0) return true;
+    let n = 128;
+    for (let c = 0; c < 2; c++){
+      const d = inp[Math.min(c, inp.length - 1)];
+      n = d.length;
+      let s = 0, p = 0;
+      for (let k = 0; k < d.length; k++){ const v = d[k]; s += v * v; const a = v < 0 ? -v : v; if (a > p) p = a; }
+      if (s / d.length > 1e-7){ this.intS[c] += s; this.intN[c] += d.length; } // gate: ignore near-silence
+      this.sum[c] += s - this.sq[c][this.i];
+      this.sq[c][this.i] = s; this.pk[c][this.i] = p;
+      if (p > this.inst[c]) this.inst[c] = p;
+    }
+    this.n = n;
+    { // correlation sums for this block
+      const L = inp[0], R = inp[Math.min(1, inp.length - 1)], a = this.lpa, lp = this.lp;
+      let lr = 0, ll = 0, rr = 0, lr2 = 0, ll2 = 0, rr2 = 0;
+      for (let k = 0; k < L.length; k++){
+        const l = L[k], r = R[k];
+        lr += l * r; ll += l * l; rr += r * r;
+        lp[0] += a * (l - lp[0]); lp[1] += a * (lp[0] - lp[1]);
+        lp[2] += a * (r - lp[2]); lp[3] += a * (lp[2] - lp[3]);
+        lr2 += lp[1] * lp[3]; ll2 += lp[1] * lp[1]; rr2 += lp[3] * lp[3];
+      }
+      const v = [lr, ll, rr, lr2, ll2, rr2];
+      for (let q = 0; q < 6; q++){ this.cs[q] += v[q] - this.cr[q][this.i]; this.cr[q][this.i] = v[q]; }
+    }
+    this.i = (this.i + 1) % this.win;
+    if (this.i === 0){ // kill float drift
+      for (let c = 0; c < 2; c++){ let t = 0; const a = this.sq[c]; for (let k = 0; k < a.length; k++) t += a[k]; this.sum[c] = t; }
+      for (let q = 0; q < 6; q++){ let t = 0; const a = this.cr[q]; for (let k = 0; k < a.length; k++) t += a[k]; this.cs[q] = t; }
+    }
+    if (++this.cnt >= this.postEvery){
+      this.cnt = 0;
+      const out = new Float32Array(12);
+      out[8] = this.intS[0]; out[9] = this.intS[1]; out[10] = this.intN[0]; out[11] = this.intN[1];
+      this.intS = [0, 0]; this.intN = [0, 0];
+      const cc = (x, y, z) => (y > 1e-10 && z > 1e-10) ? x / Math.sqrt(y * z) : NaN;
+      out[6] = cc(this.cs[0], this.cs[1], this.cs[2]); out[7] = cc(this.cs[3], this.cs[4], this.cs[5]);
+      for (let c = 0; c < 2; c++){
+        out[c] = Math.sqrt(Math.max(this.sum[c], 0) / (this.win * this.n));
+        let m = 0; const a = this.pk[c]; for (let k = 0; k < a.length; k++) if (a[k] > m) m = a[k];
+        out[2 + c] = m; out[4 + c] = this.inst[c]; this.inst[c] = 0;
+      }
+      this.port.postMessage(out);
+    }
+    return true;
+  }
+}
+registerProcessor('meter-proc', MeterProc);`;
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const toDb = v => v > 0 ? 20 * Math.log10(v) : -Infinity;
+const fmt = (db, plus) => (isFinite(db) && db > -120) ? ((plus && db > 0 ? '+' : '') + db.toFixed(1)) : '−∞';
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+};
+const setStatus = t => $('status').textContent = t;
+
+// ---------- state ----------
+let ac = null, stream = null, src = null, gainNode = null, node = null, analyser = null, mute = null;
+let running = false, wakeLock = null, raf = 0;
+let aes = store.get('aes', false), tilt = store.get('tilt', false), showHold = store.get('specHold', true);
+let gainDb = store.get('gain', 0);
+
+const S = {
+  rmsRaw: [0, 0], wpk: [0, 0], pend: [0, 0],
+  peakLine: [-120, -120], hold: [-120, -120], holdT: [0, 0],
+  rmsMax: [-120, -120], pkMax: [-120, -120], corr: [NaN, NaN], crMax: [-1, -1], intS: [0, 0], intN: [0, 0]
+};
+function resetMax(){ S.rmsMax = [-120, -120]; S.pkMax = [-120, -120]; S.crMax = [-1, -1]; S.intS = [0, 0]; S.intN = [0, 0]; S.hold = [-120, -120]; specHold = null;
+  if (specP){ specP.fill(0); specDb.fill(-200); prefix.fill(0); } // spectrum average starts fresh too
+  if (typeof setStatus === 'function') setStatus('Gereset.');
+}
+
+// ---------- canvases ----------
+const meterCv = $('meterCv'), specCv = $('specCv');
+const mctx = meterCv ? meterCv.getContext('2d') : null, sctx = specCv.getContext('2d');
+let DPR = 1;
+function fitCanvas(cv){
+  if (!cv) return false;
+  DPR = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect();
+  const w = Math.max(1, Math.round(r.width * DPR)), h = Math.max(1, Math.round(r.height * DPR));
+  if (cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; return true; }
+  return false;
+}
+new ResizeObserver(() => { fitCanvas(meterCv); if (fitCanvas(specCv)) pixMap = null; if (!running){ drawMeter(); drawSpec(); } })
+  .observe(document.body);
+
+// meter scale: -60..-30 takes bottom 25 %, -30..0 takes top 75 %
+function meterT(db){
+  const d = Math.max(-60, Math.min(0, db));
+  return d >= -30 ? 0.25 + 0.75 * (d + 30) / 30 : 0.25 * (d + 60) / 30;
+}
+const TICKS = [0, -3, -6, -9, -12, -15, -18, -21, -24, -27, -30, -40, -50, -60];
+
+function drawMeter(){
+  if (!meterCv) return;
+  const W = meterCv.width, H = meterCv.height, d = DPR;
+  const padT = 10 * d, padB = 22 * d, scaleW = 30 * d, gap = 8 * d;
+  const h = H - padT - padB;
+  const y = db => padT + h - meterT(db) * h;
+  mctx.clearRect(0, 0, W, H);
+  const barW = (W - scaleW - gap * 2) / 2;
+  const xs = [scaleW + gap * 0.5, scaleW + gap * 1.5 + barW];
+
+  // track + ticks
+  mctx.font = `${10 * d}px ui-monospace, monospace`;
+  mctx.textAlign = 'right'; mctx.textBaseline = 'middle';
+  for (const t of TICKS){
+    const yy = Math.round(y(t)) + 0.5;
+    mctx.fillStyle = t === -18 ? '#e8b04a' : '#8d887d';
+    mctx.fillText(t === 0 ? '0' : String(t), scaleW - 4 * d, yy);
+    mctx.strokeStyle = t === 0 ? '#5a2a26' : '#26262a'; mctx.lineWidth = 1;
+    mctx.beginPath(); mctx.moveTo(scaleW, yy); mctx.lineTo(W, yy); mctx.stroke();
+  }
+  const grad = mctx.createLinearGradient(0, padT + h, 0, padT);
+  const t18 = meterT(-18), t6 = meterT(-6), t3 = meterT(-3);
+  grad.addColorStop(0, '#4f7a4f'); grad.addColorStop(t18, '#86c286');
+  grad.addColorStop(Math.min(1, t18 + 0.001), '#e8d9a8'); grad.addColorStop(t6, '#e8b04a');
+  grad.addColorStop(Math.min(1, t6 + 0.001), '#e8853a'); grad.addColorStop(t3, '#e5483b'); grad.addColorStop(1, '#ff3b2f');
+
+  for (let c = 0; c < 2; c++){
+    const x = xs[c];
+    mctx.fillStyle = 'rgba(255,255,255,0.03)';
+    mctx.fillRect(x, padT, barW, h);
+    const rmsDb = toDb(S.rmsRaw[c]) + (aes ? 3.01 : 0);
+    if (rmsDb > -60){ const yt = y(rmsDb); mctx.fillStyle = grad; mctx.fillRect(x, yt, barW, padT + h - yt); }
+    if (S.peakLine[c] > -60){ mctx.fillStyle = '#f4f0e6'; mctx.fillRect(x, y(S.peakLine[c]) - 1 * d, barW, 2 * d); }
+    if (S.hold[c] > -60){ mctx.fillStyle = S.hold[c] >= -0.1 ? '#ff3b2f' : '#e8b04a'; mctx.fillRect(x, y(S.hold[c]) - 1.5 * d, barW, 3 * d); }
+    mctx.fillStyle = '#8d887d'; mctx.textAlign = 'center'; mctx.textBaseline = 'alphabetic';
+    mctx.font = `600 ${11 * d}px system-ui`;
+    mctx.fillText(c ? 'R' : 'L', x + barW / 2, H - 6 * d);
+    mctx.font = `${10 * d}px ui-monospace, monospace`; mctx.textAlign = 'right'; mctx.textBaseline = 'middle';
+  }
+}
+
+// ---------- spectrum ----------
+const FMIN = 20, FMAX = 20000;
+let freqData = null, specP = null, specDb = null, prefix = null, pixMap = null, specHold = null, specSmooth = null, cursor = null, cursorT = 0;
+const fAtX = (x, W) => FMIN * Math.pow(FMAX / FMIN, x / W);
+const xAtF = (f, W) => W * Math.log(f / FMIN) / Math.log(FMAX / FMIN);
+function buildPixMap(W){
+  const binHz = ac.sampleRate / analyser.fftSize, nb = analyser.frequencyBinCount;
+  pixMap = [];
+  for (let x = 0; x < W; x++){
+    const fc = fAtX(x + 0.5, W);
+    const b0 = fc * Math.pow(2, -1 / 24) / binHz, b1 = fc * Math.pow(2, 1 / 24) / binHz; // 1/12 octave boxes; smoothed after
+    if (b1 - b0 < 1) pixMap.push({ interp: true, b: Math.min(nb - 2, fc / binHz) });
+    else pixMap.push({ interp: false, b0: Math.max(1, b0), b1: Math.min(nb - 1, b1) });
+  }
+  specHold = null; specSmooth = null;
+}
+const NOTES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function noteName(f){ const m = Math.round(69 + 12 * Math.log2(f / 440)); return NOTES[(m % 12 + 12) % 12] + (Math.floor(m / 12) - 1); }
+
+// continuous cumulative power (fractional bin edges -> no staircase in the low end)
+function pcum(b){ const i = Math.floor(b); return prefix[i] + (b - i) * specP[i]; }
+// calibration: a sine at 0 dBFS reads 0 dB (one-sided spectrum +6.02, Blackman coherent gain +7.54)
+const CAL = 13.56;
+// ---------- saved element curves (stored with the mix list) ----------
+const CURVE_N = 240;
+const curveF = Array.from({ length: CURVE_N }, (_, k) => 20 * Math.pow(1000, k / (CURVE_N - 1)));
+const CCOL = { kick: '#ff5a4a', snare: '#4ea8ff', hat: '#f2e14c', bass: '#c77dff', sample: '#3fe0c5' };
+let curves = store.get('mixCurves', {}), curveOn = store.get('mixCurvesOn', {});
+const GSIG = 1 / 7; // gaussian sigma in octaves (FWHM ~1/3 octave)
+let gK = null, gKW = 0;
+function gaussKernel(W){
+  if (gK && gKW === W) return gK;
+  const pxPerOct = W / Math.log2(FMAX / FMIN), sig = Math.max(1, GSIG * pxPerOct), r = Math.ceil(3 * sig);
+  gK = new Float64Array(2 * r + 1); for (let k = -r; k <= r; k++) gK[k + r] = Math.exp(-0.5 * (k / sig) ** 2);
+  gKW = W; return gK;
+}
+function smoothedAt(f){ // gaussian ~1/3-octave smoothed level (dB, no tilt) of the current averaged spectrum
+  const binHz = ac.sampleRate / analyser.fftSize, nb = specP.length - 1;
+  const i0 = Math.max(1, Math.floor(f * Math.pow(2, -3 * GSIG) / binHz)), i1 = Math.min(nb, Math.ceil(f * Math.pow(2, 3 * GSIG) / binHz));
+  let s0 = 0, w0 = 0;
+  for (let i = i0; i <= i1; i++){ const o = Math.log2(i * binHz / f) / GSIG, w = Math.exp(-0.5 * o * o); s0 += specP[i] * w; w0 += w; }
+  const m = w0 > 0 ? s0 / w0 : 0; return m > 0 ? 10 * Math.log10(m) : -200;
+}
+function snapshotCurve(){ if (!specDb || !ac) return null; return curveF.map(f => Math.round(smoothedAt(f) * 10) / 10); }
+function drawCurves(W, d, y){
+  for (const k of Object.keys(curves)){
+    if (curveOn[k] === false || !Array.isArray(curves[k])) continue;
+    sctx.strokeStyle = CCOL[k] || '#fff'; sctx.lineWidth = 1.8 * d; sctx.lineJoin = 'round';
+    sctx.beginPath(); let started = false;
+    curves[k].forEach((v, i) => {
+      const f = curveF[i], x = xAtF(f, W);
+      const vv = v + (tilt ? 4.5 * Math.log2(f / 1000) : 0);
+      if (v <= -199 || vv < -89.5){ started = false; return; }
+      if (!started){ sctx.moveTo(x, y(vv)); started = true; } else sctx.lineTo(x, y(vv));
+    });
+    sctx.stroke();
+  }
+}
+function drawSpec(dt){
+  const W = specCv.width, H = specCv.height, d = DPR;
+  const top = tilt ? 6 : 0, bot = -90;
+  const padB = 16 * d, padR = 26 * d;
+  const h = H - padB;
+  const y = db => h * (top - Math.max(bot, Math.min(top, db))) / (top - bot);
+  sctx.clearRect(0, 0, W, H);
+  // grid
+  sctx.font = `${10 * d}px ui-monospace, monospace`; sctx.textBaseline = 'alphabetic'; sctx.textAlign = 'center';
+  sctx.fillStyle = '#121313'; sctx.fillRect(0, 0, W, h);
+  const LBL = new Set([20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]);
+  for (const f of [20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 20000]){
+    const x = Math.round(xAtF(f, W)) + 0.5;
+    sctx.strokeStyle = LBL.has(f) ? '#2c2e2c' : '#1c1e1c'; sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, h); sctx.stroke();
+    if (LBL.has(f)){ sctx.fillStyle = '#8d887d'; sctx.fillText(f >= 1000 ? (f / 1000) + 'K' : String(f), Math.max(8 * d, x), H - 3 * d); }
+  }
+  sctx.textAlign = 'right';
+  for (let db = top - (((top % 6) + 6) % 6); db >= bot; db -= 6){
+    const yy = Math.round(y(db)) + 0.5;
+    sctx.strokeStyle = db % 12 === 0 ? '#2c2e2c' : '#1c1e1c'; sctx.beginPath(); sctx.moveTo(0, yy); sctx.lineTo(W, yy); sctx.stroke();
+    if (db % 12 === 0 && db > bot){ sctx.fillStyle = '#6f6b63'; sctx.fillText(String(db), W - 3 * d, yy - 2 * d); }
+  }
+  if (!running || !specDb){ drawCurves(W, d, y); return; }
+  if (!pixMap || pixMap.length !== W) buildPixMap(W);
+
+  const vals = new Float32Array(W);
+  for (let x = 0; x < W; x++){
+    const p = pixMap[x]; let v;
+    if (p.interp){ const i = Math.floor(p.b), fr = p.b - i; v = specDb[i] * (1 - fr) + specDb[i + 1] * fr; }
+    else { const m = (pcum(p.b1) - pcum(p.b0)) / (p.b1 - p.b0); v = m > 0 ? 10 * Math.log10(m) : -200; }
+    if (tilt) v += 4.5 * Math.log2(fAtX(x + 0.5, W) / 1000);
+    vals[x] = isFinite(v) ? v : -200;
+  }
+  { // gaussian smoothing over ~1/3 octave (FWHM), in power: tones show as rounded peaks, not flat plateaus
+    const K = gaussKernel(W), r = (K.length - 1) / 2, pw = new Float64Array(W);
+    for (let x = 0; x < W; x++) pw[x] = vals[x] > -199 ? Math.pow(10, vals[x] / 10) : 0;
+    for (let x = 0; x < W; x++){
+      let s0 = 0, w0 = 0;
+      for (let k = -r; k <= r; k++){ const xx = x + k; if (xx < 0 || xx >= W) continue; s0 += pw[xx] * K[k + r]; w0 += K[k + r]; }
+      const m = w0 > 0 ? s0 / w0 : 0; vals[x] = m > 0 ? 10 * Math.log10(m) : -200;
+    }
+  }
+  // peak curve
+  if (!specHold || specHold.length !== W) specHold = Float32Array.from(vals);
+  const fall = 6 * (dt || 0.016);
+  for (let x = 0; x < W; x++) specHold[x] = Math.max(vals[x], specHold[x] - fall);
+
+  // fill
+  sctx.beginPath(); sctx.moveTo(0, h);
+  for (let x = 0; x < W; x++) sctx.lineTo(x, y(vals[x]));
+  sctx.lineTo(W, h); sctx.closePath();
+  const g = sctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, 'rgba(98,140,30,0.95)'); g.addColorStop(1, 'rgba(58,86,20,0.85)');
+  sctx.fillStyle = g; sctx.fill();
+  sctx.strokeStyle = '#8fbf45'; sctx.lineWidth = 1.2 * d; sctx.lineJoin = 'round';
+  sctx.beginPath(); for (let x = 0; x < W; x++) x ? sctx.lineTo(x, y(vals[x])) : sctx.moveTo(x, y(vals[x])); sctx.stroke();
+  if (showHold){
+    sctx.strokeStyle = 'rgba(232,200,74,0.9)'; sctx.lineWidth = 1 * d;
+    sctx.beginPath(); for (let x = 0; x < W; x++) x ? sctx.lineTo(x, y(specHold[x])) : sctx.moveTo(x, y(specHold[x])); sctx.stroke();
+  }
+  drawCurves(W, d, y);
+  // touch cursor
+  if (cursor !== null && performance.now() < cursorT){
+    const x = Math.max(0, Math.min(W - 1, cursor * d));
+    const f = fAtX(x, W);
+    const binHz = ac.sampleRate / analyser.fftSize;
+    const raw = specDb[Math.min(specDb.length - 1, Math.round(f / binHz))];
+    sctx.strokeStyle = '#e8b04a'; sctx.lineWidth = 1 * d;
+    sctx.beginPath(); sctx.moveTo(x + 0.5, 0); sctx.lineTo(x + 0.5, h); sctx.stroke();
+    const label = `${f < 1000 ? f.toFixed(0) + ' Hz' : (f / 1000).toFixed(2) + ' kHz'}  ${noteName(f)}  ${raw.toFixed(1)} dB`;
+    sctx.font = `700 ${12 * d}px ui-monospace, monospace`;
+    const tw = sctx.measureText(label).width + 10 * d;
+    const lx = Math.min(W - tw - 2 * d, Math.max(2 * d, x - tw / 2));
+    sctx.fillStyle = 'rgba(14,14,15,0.9)'; sctx.fillRect(lx, 4 * d, tw, 20 * d);
+    sctx.fillStyle = '#e8b04a'; sctx.textAlign = 'left'; sctx.textBaseline = 'middle';
+    sctx.fillText(label, lx + 5 * d, 14 * d);
+  }
+}
+specCv.addEventListener('pointerdown', e => { specCv.setPointerCapture(e.pointerId); setCursor(e); });
+specCv.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'mouse') setCursor(e); });
+specCv.addEventListener('pointerup', () => { cursorT = performance.now() + 2500; });
+function setCursor(e){ const r = specCv.getBoundingClientRect(); cursor = e.clientX - r.left; cursorT = performance.now() + 60000; }
+
+function updateSpecText(){
+  if (!specDb) return;
+  const binHz = ac.sampleRate / analyser.fftSize;
+  // low peak 25–250 Hz on the 1/3-octave smoothed curve (what you see, like SPAN), then refined
+  const sm = smoothedAt;
+  let bf = 0, bv = -Infinity;
+  for (let k = 0; k <= 400; k++){ const f = 25 * Math.pow(10, k / 400); const v = sm(f); if (v > bv){ bv = v; bf = f; } }
+  if (bv > -75) $('lowPeak').textContent = `${bf.toFixed(0)} Hz · ${noteName(bf)} · ${bv.toFixed(1)} dB`;
+  else $('lowPeak').textContent = '–';
+  // band energies
+  const band = (f0, f1) => {
+    let s = 0; const i0 = Math.max(1, Math.round(f0 / binHz)), i1 = Math.min(specDb.length - 1, Math.round(f1 / binHz));
+    for (let i = i0; i <= i1; i++) s += Math.pow(10, specDb[i] / 10);
+    return s > 0 ? 10 * Math.log10(s) : -Infinity;
+  };
+  $('bSub').textContent = fmt(band(20, 60)); $('bLow').textContent = fmt(band(60, 250));
+  $('bMid').textContent = fmt(band(250, 2000)); $('bHigh').textContent = fmt(band(2000, 20000));
+}
+
+// ---------- readouts ----------
+const rmsInt = c => S.intN[c] > 0 ? 10 * Math.log10(S.intS[c] / S.intN[c]) : -Infinity;
+function updateCorr(){
+  for (let k = 0; k < 2; k++){
+    const v = S.corr[k], m = $('cm' + k), t = $('cv' + k);
+    if (!running || !isFinite(v)){ m.style.display = 'none'; t.textContent = '–'; t.classList.remove('bad'); continue; }
+    const c = Math.max(-1, Math.min(1, v));
+    m.style.display = 'block'; m.style.left = ((c + 1) * 50) + '%';
+    t.textContent = (c >= 0 ? '+' : '') + c.toFixed(2);
+    t.classList.toggle('bad', k === 1 ? c < 0.7 : c < 0);
+  }
+}
+function updateText(){
+  updateCorr();
+  for (let c = 0; c < 2; c++){
+    const s = c ? 'R' : 'L';
+    const rmsRawDb = toDb(S.rmsRaw[c]);
+    $('rms' + s).textContent = fmt(rmsRawDb + (aes ? 3.01 : 0));
+    $('rmsMax' + s).textContent = fmt(S.rmsMax[c] + (aes ? 3.01 : 0));
+    const pk = $('pkMax' + s); pk.textContent = fmt(S.pkMax[c]); pk.classList.toggle('clip', S.pkMax[c] >= -0.1);
+    // dpMeter-style: integrated RMS since reset; crest = PEAK MAX − RMS INT
+    const ri = rmsInt(c);
+    $('rmsInt' + s).textContent = fmt(ri + (aes ? 3.01 : 0));
+    const crm = S.pkMax[c] - ri;
+    $('cr' + s).textContent = (ri > -90 && isFinite(crm)) ? crm.toFixed(1) : '–';
+  }
+}
+
+// ---------- main loop ----------
+let last = 0, lastText = 0, lastSpecText = 0, lastFft = 0;
+function loop(t){
+  if (!running) return;
+  const dt = last ? Math.min(0.1, (t - last) / 1000) : 0.016; last = t;
+  for (let c = 0; c < 2; c++){
+    const inst = toDb(S.pend[c]); S.pend[c] = 0;
+    S.peakLine[c] = Math.max(inst, S.peakLine[c] - 20 * dt);
+    if (S.peakLine[c] >= S.hold[c]){ S.hold[c] = S.peakLine[c]; S.holdT[c] = t; }
+    else if (t - S.holdT[c] > 2000) S.hold[c] = Math.max(S.peakLine[c], S.hold[c] - 20 * dt);
+  }
+  if (mode === 'usb'){ analyser.getFloatFrequencyData(freqData); averageSpectrum(dt); }
+  else if (haveData && contig >= FFTN && t - lastFft > 66){ // Move: only FFT over a gap-free stretch
+    const fdt = lastFft ? Math.min(0.5, (t - lastFft) / 1000) : 0.066;
+    computeSpectrum(); averageSpectrum(fdt); lastFft = t;
+  }
+  drawMeter(); drawSpec(dt);
+  if (t - lastText > 110){ updateText(); lastText = t; }
+  if (t - lastSpecText > 180){ updateSpecText(); lastSpecText = t; }
+  raf = requestAnimationFrame(loop);
+}
+
+// ---------- audio ----------
+async function refreshDevices(){
+  try {
+    const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+    const sel = $('devSel'), cur = sel.value || store.get('dev', '');
+    sel.innerHTML = '';
+    const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Standaard input'; sel.appendChild(o0);
+    list.forEach((d, i) => {
+      if (!d.deviceId || d.deviceId === 'default') return;
+      const o = document.createElement('option'); o.value = d.deviceId;
+      o.textContent = d.label || ('Input ' + (i + 1)); sel.appendChild(o);
+    });
+    if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+  } catch(e){}
+}
+
+async function openStream(){
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (src){ try { src.disconnect(); } catch(e){} src = null; }
+  const id = $('devSel').value || store.get('dev', '');
+  const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...base, deviceId: { exact: id } } : base });
+  } catch(e){
+    if (id && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')){
+      stream = await navigator.mediaDevices.getUserMedia({ audio: base });
+    } else throw e;
+  }
+  src = ac.createMediaStreamSource(stream);
+  src.connect(gainNode);
+  const tr = stream.getAudioTracks()[0], s = tr.getSettings();
+  await refreshDevices();
+  if (s.deviceId && [...$('devSel').options].some(o => o.value === s.deviceId)){ $('devSel').value = s.deviceId; store.set('dev', s.deviceId); }
+  setStatus(`${tr.label || 'Input'} · ${(ac.sampleRate / 1000).toFixed(1)} kHz · ${s.channelCount || '?'} ch`);
+  tr.onended = () => setStatus('Input weggevallen. Check de kabel en druk ⟳ of START.');
+}
+
+async function startUsb(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    setStatus(location.protocol === 'https:' ? 'Geen audio-toegang.' : 'USB vanaf de Move-pagina: zet eerst de Chrome-instelling aan (zie uitleg).'); return;
+  }
+  try {
+    ac = new AudioContext({ latencyHint: 'interactive' });
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    await ac.audioWorklet.addModule(url);
+    gainNode = ac.createGain(); gainNode.gain.value = Math.pow(10, gainDb / 20);
+    node = new AudioWorkletNode(ac, 'meter-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+      channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+    node.port.onmessage = e => {
+      const v = e.data;
+      S.corr[0] = v[6]; S.corr[1] = v[7];
+      S.intS[0] += v[8]; S.intS[1] += v[9]; S.intN[0] += v[10]; S.intN[1] += v[11];
+      for (let c = 0; c < 2; c++){
+        S.rmsRaw[c] = v[c]; S.wpk[c] = v[2 + c];
+        if (v[4 + c] > S.pend[c]) S.pend[c] = v[4 + c];
+        const r = toDb(v[c]), p = toDb(v[4 + c]);
+        if (r > S.rmsMax[c]) S.rmsMax[c] = r;
+        if (p > S.pkMax[c]) S.pkMax[c] = p;
+      }
+    };
+    analyser = ac.createAnalyser();
+    analyser.fftSize = 16384; analyser.smoothingTimeConstant = 0;
+    analyser.minDecibels = -120; analyser.maxDecibels = 0;
+    freqData = new Float32Array(analyser.frequencyBinCount);
+    specP = new Float32Array(freqData.length); specDb = new Float32Array(freqData.length).fill(-200);
+    prefix = new Float64Array(freqData.length + 1);
+    mute = ac.createGain(); mute.gain.value = 0;
+    gainNode.connect(node); gainNode.connect(analyser);
+    node.connect(mute); analyser.connect(mute); mute.connect(ac.destination);
+    await openStream();
+    if (ac.state !== 'running') await ac.resume();
+    running = true; pixMap = null; resetMax();
+    $('startBtn').textContent = 'STOP'; $('startBtn').classList.add('on');
+    lockScreen();
+    last = 0; raf = requestAnimationFrame(loop);
+  } catch(e){
+    setStatus('Fout: ' + (e.name === 'NotAllowedError' ? 'microfoon-toegang geweigerd.' : (e.message || e.name)));
+    stop();
+  }
+}
+
+function stopUsb(){
+  running = false; cancelAnimationFrame(raf);
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (ac && ac.close){ ac.close().catch(() => {}); } ac = null;
+  src = node = analyser = gainNode = mute = null;
+  if (wakeLock){ wakeLock.release().catch(() => {}); wakeLock = null; }
+  $('startBtn').textContent = 'START'; $('startBtn').classList.remove('on');
+  S.rmsRaw = [0, 0]; S.peakLine = [-120, -120]; drawMeter(); drawSpec();
+}
+
+async function lockScreen(){
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e){}
+}
+document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') lockScreen(); });
+
+
+// ================= Move (wifi) source: Schwung mirror stream =================
+const FFTN = 16384;
+let mode = store.get('src', location.protocol === 'https:' ? 'usb' : 'move');
+let es = null, lastPcm = 0, gaps = 0, nextPos = null, chunks = 0, framesIn = 0, lastRateT = 0, contig = 0;
+const BLK = 128;
+const MM = { win: 0, sq: null, pk: null, sum: [0, 0], i: 0, fill: 0, accS: [0, 0], accP: [0, 0], cr: null, cs: null, acc: null, lp: null, lpa: 0 };
+function initMoveMeter(rate){
+  MM.win = Math.max(1, Math.round(0.3 * rate / BLK));
+  MM.sq = [new Float64Array(MM.win), new Float64Array(MM.win)];
+  MM.pk = [new Float32Array(MM.win), new Float32Array(MM.win)];
+  MM.sum = [0, 0]; MM.i = 0; MM.fill = 0; MM.accS = [0, 0]; MM.accP = [0, 0];
+  MM.cr = []; for (let q = 0; q < 6; q++) MM.cr.push(new Float64Array(MM.win));
+  MM.cs = new Float64Array(6); MM.acc = new Float64Array(6); MM.lp = new Float64Array(4);
+  MM.lpa = 1 - Math.exp(-2 * Math.PI * 150 / rate);
+}
+const ring = new Float32Array(FFTN); let ringW = 0, haveData = false;
+function pushFrame(l, r){
+  MM.accS[0] += l * l; MM.accS[1] += r * r;
+  const al = l < 0 ? -l : l, ar = r < 0 ? -r : r;
+  if (al > MM.accP[0]) MM.accP[0] = al;
+  if (ar > MM.accP[1]) MM.accP[1] = ar;
+  { const A = MM.acc, lp = MM.lp, a = MM.lpa;
+    A[0] += l * r; A[1] += l * l; A[2] += r * r;
+    lp[0] += a * (l - lp[0]); lp[1] += a * (lp[0] - lp[1]);
+    lp[2] += a * (r - lp[2]); lp[3] += a * (lp[2] - lp[3]);
+    A[3] += lp[1] * lp[3]; A[4] += lp[1] * lp[1]; A[5] += lp[3] * lp[3]; }
+  if (++MM.fill === BLK){
+    for (let q = 0; q < 6; q++){ MM.cs[q] += MM.acc[q] - MM.cr[q][MM.i]; MM.cr[q][MM.i] = MM.acc[q]; MM.acc[q] = 0; }
+    for (let c = 0; c < 2; c++){
+      if (MM.accS[c] / BLK > 1e-7){ S.intS[c] += MM.accS[c]; S.intN[c] += BLK; }
+      MM.sum[c] += MM.accS[c] - MM.sq[c][MM.i];
+      MM.sq[c][MM.i] = MM.accS[c]; MM.pk[c][MM.i] = MM.accP[c];
+      MM.accS[c] = 0; MM.accP[c] = 0;
+    }
+    MM.i = (MM.i + 1) % MM.win; MM.fill = 0;
+    if (MM.i === 0){ for (let c = 0; c < 2; c++){ let t = 0; for (const v of MM.sq[c]) t += v; MM.sum[c] = t; }
+      for (let q = 0; q < 6; q++){ let t = 0; for (const v of MM.cr[q]) t += v; MM.cs[q] = t; } }
+  }
+  ring[ringW] = 0.5 * (l + r); ringW = (ringW + 1) & (FFTN - 1);
+}
+function publishMoveMeter(cp){
+  const cc = (x, y, z) => (y > 1e-10 && z > 1e-10) ? x / Math.sqrt(y * z) : NaN;
+  S.corr[0] = cc(MM.cs[0], MM.cs[1], MM.cs[2]); S.corr[1] = cc(MM.cs[3], MM.cs[4], MM.cs[5]);
+  for (let c = 0; c < 2; c++){
+    const rms = Math.sqrt(Math.max(MM.sum[c], 0) / (MM.win * BLK));
+    let m = 0; for (const v of MM.pk[c]) if (v > m) m = v;
+    S.rmsRaw[c] = rms; S.wpk[c] = m;
+    if (cp[c] > S.pend[c]) S.pend[c] = cp[c];
+    const rd = toDb(rms), pd = toDb(cp[c]);
+    if (rd > S.rmsMax[c]) S.rmsMax[c] = rd;
+    if (pd > S.pkMax[c]) S.pkMax[c] = pd;
+  }
+}
+// FFT (radix-2, Blackman, scaled like the Web Audio AnalyserNode so CAL applies to both sources)
+const fre = new Float64Array(FFTN), fim = new Float64Array(FFTN);
+const fwin = new Float64Array(FFTN), fcos = new Float64Array(FFTN / 2), fsin = new Float64Array(FFTN / 2), frev = new Uint32Array(FFTN);
+(function(){
+  for (let i = 0; i < FFTN; i++){ const x = i / FFTN; fwin[i] = 0.42 - 0.5 * Math.cos(2 * Math.PI * x) + 0.08 * Math.cos(4 * Math.PI * x); }
+  for (let i = 0; i < FFTN / 2; i++){ fcos[i] = Math.cos(2 * Math.PI * i / FFTN); fsin[i] = -Math.sin(2 * Math.PI * i / FFTN); }
+  const bits = Math.log2(FFTN);
+  for (let i = 0; i < FFTN; i++){ let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); frev[i] = r; }
+})();
+function computeSpectrum(){
+  for (let i = 0; i < FFTN; i++){ const j = frev[i]; fre[j] = ring[(ringW + i) & (FFTN - 1)] * fwin[i]; fim[j] = 0; }
+  for (let size = 2; size <= FFTN; size <<= 1){
+    const half = size >> 1, step = FFTN / size;
+    for (let s0 = 0; s0 < FFTN; s0 += size){
+      for (let k = 0; k < half; k++){
+        const c = fcos[k * step], sn = fsin[k * step], a = s0 + k, b = a + half;
+        const tr = fre[b] * c - fim[b] * sn, ti = fre[b] * sn + fim[b] * c;
+        fre[b] = fre[a] - tr; fim[b] = fim[a] - ti; fre[a] += tr; fim[a] += ti;
+      }
+    }
+  }
+  for (let k = 0; k < FFTN / 2; k++){
+    const mag = Math.sqrt(fre[k] * fre[k] + fim[k] * fim[k]) / FFTN;
+    freqData[k] = mag > 0 ? 20 * Math.log10(mag) : -200;
+  }
+}
+function averageSpectrum(dt){ // ~1.5 s power average, frame-rate independent
+  const a = 1 - Math.exp(-dt / 1.5);
+  let acc = 0; prefix[0] = 0;
+  for (let i = 0; i < freqData.length; i++){
+    const p = (isFinite(freqData[i]) && freqData[i] > -199) ? Math.pow(10, (freqData[i] + CAL) / 10) : 0;
+    specP[i] += a * (p - specP[i]);
+    specDb[i] = specP[i] > 0 ? 10 * Math.log10(specP[i]) : -200;
+    acc += specP[i]; prefix[i + 1] = acc;
+  }
+}
+// Layout auto-detect: the right reading gives a smooth waveform (little sample-to-sample jumping).
+let layout = 'interleaved', layoutVotes = 0;
+function roughness(sm, idx){ // second-difference energy / energy: grows ~f^4, so a 2x pitch error stands out (~16x)
+  let d = 0, e = 0, p1 = null, p2 = null;
+  for (const k of idx){ const v = sm[k]; e += v * v; if (p2 !== null){ const x = v - 2 * p1 + p2; d += x * x; } p2 = p1; p1 = v; }
+  return e > 0 ? d / e : NaN;
+}
+function detectLayout(sm, n){
+  if (n < 64) return;
+  const A = [], B = [];
+  for (let i = 0; i < n; i += 1){ A.push(2 * i); B.push(i); }
+  const ri = roughness(sm, A), rp = roughness(sm, B);
+  if (!isFinite(ri) || !isFinite(rp)) return;      // silence: no vote
+  if (ri > rp * 4) layoutVotes = Math.min(20, layoutVotes + 1);        // interleaved reading far rougher -> planar
+  else if (rp > ri * 4) layoutVotes = Math.max(-20, layoutVotes - 1);   // planar reading far rougher -> interleaved
+  const want = layoutVotes >= 5 ? 'planar' : layoutVotes <= -5 ? 'interleaved' : layout;
+  if (want !== layout){ layout = want; resetMax(); }
+}
+// debug capture: ?debug=1 records ~4 s of raw stream events for analysis
+const DEBUG = new URLSearchParams(location.search).has('debug');
+let dbg = [], dbgDone = false;
+function debugCapture(p, n){
+  if (!DEBUG || dbgDone) return;
+  if (!dbg.length && !/[^A=]/.test(p.d || '')){ setStatus('Debug: wacht op geluid… (speel de toon af)'); return; } // start at first non-silent chunk
+  dbg.push({ t: Math.round(performance.now()), pos: p.pos, rate: p.rate, n, keys: Object.keys(p), d: p.d });
+  if (dbg.length === 1) setStatus('Debug: opnemen…');
+  const frames = dbg.reduce((a, e) => a + e.n, 0);
+  if (frames >= 4 * 44100){
+    dbgDone = true;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(dbg)], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'move-stream-debug.json';
+    a.textContent = '⬇ move-stream-debug.json downloaden'; a.style.cssText = 'display:block;padding:12px;margin:6px 0;background:#e8b04a;color:#1a1408;border-radius:8px;font-weight:700;text-align:center';
+    $('status').after(a);
+  }
+}
+function onPcm(data){
+  let p; try { p = JSON.parse(data); } catch(_){ return; }
+  const raw = atob(p.d || ''), n = raw.length >> 2;
+  if (!n) return;
+  debugCapture(p, n);
+  if (p.rate && p.rate !== ac.sampleRate){ ac.sampleRate = p.rate; initMoveMeter(p.rate); pixMap = null; }
+  if (typeof p.pos === 'number'){
+    if (nextPos !== null && p.pos !== nextPos){ gaps++; contig = 0; }
+    nextPos = p.pos + n;
+  }
+  contig += n;
+  // decode all int16 samples, then work out the layout (interleaved L R L R… or planar LLL…RRR…)
+  const sm = new Int16Array(2 * n);
+  for (let k = 0, o = 0; k < 2 * n; k++, o += 2){ let v = raw.charCodeAt(o) | (raw.charCodeAt(o + 1) << 8); if (v & 0x8000) v -= 0x10000; sm[k] = v; }
+  detectLayout(sm, n);
+  const planar = layout === 'planar';
+  const g = Math.pow(10, gainDb / 20), cp = [0, 0];
+  for (let i = 0; i < n; i++){
+    const l = planar ? sm[i] : sm[2 * i], r = planar ? sm[n + i] : sm[2 * i + 1];
+    const lf = g * l / 32768, rf = g * r / 32768;
+    const al = lf < 0 ? -lf : lf, ar = rf < 0 ? -rf : rf;
+    if (al > cp[0]) cp[0] = al; if (ar > cp[1]) cp[1] = ar;
+    pushFrame(lf, rf);
+  }
+  publishMoveMeter(cp);
+  lastPcm = performance.now(); haveData = true; chunks++; framesIn += n;
+}
+function startMove(){
+  if (location.protocol === 'https:'){
+    setStatus('Move werkt alleen als je de meter vanaf de Move opent (move.local:7700/…).'); return;
+  }
+  ac = { sampleRate: 44100 };
+  analyser = { fftSize: FFTN, frequencyBinCount: FFTN / 2 };
+  freqData = new Float32Array(FFTN / 2).fill(-200);
+  specP = new Float32Array(FFTN / 2); specDb = new Float32Array(FFTN / 2).fill(-200);
+  prefix = new Float64Array(FFTN / 2 + 1);
+  initMoveMeter(44100); ringW = 0; ring.fill(0); haveData = false; contig = 0; gaps = 0; nextPos = null; chunks = 0;
+  lastPcm = 0; framesIn = 0; lastRateT = performance.now(); lastFft = 0;
+  const base = new URLSearchParams(location.search).get('src') || '';
+  es = new EventSource(base + '/stream-auto?v=2&audio=1');
+  es.addEventListener('pcm', e => onPcm(e.data));
+  es.onerror = () => { if (running) setStatus('Verbinding weg, opnieuw verbinden…'); };
+  running = true; pixMap = null; resetMax();
+  $('startBtn').textContent = 'STOP'; $('startBtn').classList.add('on');
+  setStatus('Verbinden met de Move…');
+  lockScreen();
+  last = 0; raf = requestAnimationFrame(loop);
+}
+function stopMove(){
+  running = false; cancelAnimationFrame(raf);
+  if (es){ es.close(); es = null; }
+  ac = null;
+  if (wakeLock){ wakeLock.release().catch(() => {}); wakeLock = null; }
+  $('startBtn').textContent = 'START'; $('startBtn').classList.remove('on');
+  S.rmsRaw = [0, 0]; S.peakLine = [-120, -120]; drawMeter(); drawSpec();
+}
+setInterval(() => {
+  if (!running || mode !== 'move') return;
+  if (!lastPcm || performance.now() - lastPcm > 2500){
+    setStatus(chunks ? 'Geen audio meer van de Move…' : 'Wacht op audio… Staat Mirror Display aan op de Move?');
+  } else {
+    const now = performance.now(), rate = framesIn / ((now - lastRateT) / 1000); framesIn = 0; lastRateT = now;
+    setStatus(`Move · binnen ${(rate / 1000).toFixed(1)}k/s · ${layout === 'planar' ? 'L|R-blokken' : 'L/R om en om'}` + (gaps ? ` · ${gaps} haperingen` : ''));
+  }
+}, 1000);
+function start(){ return mode === 'move' ? startMove() : startUsb(); }
+function stop(){ return mode === 'move' ? stopMove() : stopUsb(); }
+function syncSource(){
+  $('srcSel').value = mode;
+  $('devSel').style.display = mode === 'usb' ? '' : 'none';
+  $('refreshBtn').style.display = mode === 'usb' ? '' : 'none';
+}
+
+
+// ---------- mix targets (relative to kick, by held RMS MAX) ----------
+const MIXT = [
+  { k: 'kick',   n: 'Kick',   lo: 0,   hi: 0 },
+  { k: 'snare',  n: 'Snare',  lo: -4,  hi: -4 },
+  { k: 'hat',    n: 'Hi-hat', lo: -10, hi: -6 },
+  { k: 'bass',   n: 'Bass',   lo: -4,  hi: -4 },
+  { k: 'sample', n: 'Sample', lo: -6,  hi: -4 }
+];
+const TOL = 1; // dB slack around a single target
+let mix = store.get('mix', {});
+const tgText = t => t.lo === t.hi ? (t.lo === 0 ? 'ref' : String(t.lo)) : `${t.hi}…${t.lo}`;
+function renderMix(){
+  const tb = $('mixTbl'); tb.innerHTML = '';
+  const kick = mix.kick;
+  for (const t of MIXT){
+    const tr = document.createElement('tr');
+    const v = mix[t.k];
+    let mv = '–', ad = '', cls = '';
+    if (typeof v === 'number'){
+      if (t.k === 'kick'){ mv = '0.0'; ad = 'ref'; cls = 'ok'; }
+      else if (typeof kick === 'number'){
+        const rel = (Math.round((v - kick) * 10) / 10) || 0; mv = (rel > 0 ? '+' : '') + rel.toFixed(1);
+        const lo = t.lo === t.hi ? t.lo - TOL : t.lo, hi = t.lo === t.hi ? t.hi + TOL : t.hi;
+        if (rel > hi){ ad = '▼ ' + (rel - (t.lo === t.hi ? t.hi : hi)).toFixed(1); cls = 'off'; }
+        else if (rel < lo){ ad = '▲ ' + ((t.lo === t.hi ? t.lo : lo) - rel).toFixed(1); cls = 'off'; }
+        else { ad = '✓'; cls = 'ok'; }
+      } else { mv = v.toFixed(1); ad = 'meet kick'; }
+    }
+    const hasC = Array.isArray(curves[t.k]), on = curveOn[t.k] !== false;
+    tr.innerHTML = `<td><button class="cdot" style="color:${CCOL[t.k]};opacity:${hasC ? (on ? 1 : 0.25) : 0.1}">●</button></td><td><button class="mname">${t.n}</button></td><td class="tg">${tgText(t)}</td><td class="mv ${cls}">${mv}</td><td class="ad ${cls}">${ad}</td>`;
+    tr.querySelector('.mname').onclick = () => {
+      const lvl = Math.max(rmsInt(0), rmsInt(1));
+      if (!(lvl > -90)){ setStatus('Nog niets gemeten: speel eerst ' + t.n.toLowerCase() + ' af.'); return; }
+      mix[t.k] = lvl; store.set('mix', mix);
+      const cv = snapshotCurve(); if (cv){ curves[t.k] = cv; curveOn[t.k] = true; store.set('mixCurves', curves); store.set('mixCurvesOn', curveOn); }
+      resetMax(); renderMix(); if (!running) drawSpec();
+      setStatus(`${t.n} opgeslagen. Solo het volgende element en speel het af.`);
+    };
+    tr.querySelector('.cdot').onclick = () => {
+      if (!Array.isArray(curves[t.k])) return;
+      curveOn[t.k] = curveOn[t.k] === false; store.set('mixCurvesOn', curveOn); renderMix(); if (!running) drawSpec();
+    };
+    tb.appendChild(tr);
+  }
+}
+$('mixClear').onclick = () => { mix = {}; curves = {}; curveOn = {}; store.set('mix', mix); store.set('mixCurves', curves); store.set('mixCurvesOn', curveOn); renderMix(); if (!running) drawSpec(); };
+renderMix();
+
+// ---------- UI ----------
+$('startBtn').onclick = () => running ? stop() : start();
+$('srcSel').onchange = () => { const was = running; if (was) stop(); mode = $('srcSel').value; store.set('src', mode); syncSource(); if (was) start(); };
+$('refreshBtn').onclick = async () => { await refreshDevices(); if (running) openStream().catch(e => setStatus('Fout: ' + e.message)); };
+$('devSel').onchange = () => { store.set('dev', $('devSel').value); if (running) openStream().catch(e => setStatus('Fout: ' + e.message)); };
+if (navigator.mediaDevices) navigator.mediaDevices.ondevicechange = refreshDevices;
+
+function setGain(db){
+  gainDb = Math.max(-24, Math.min(24, Math.round(db * 2) / 2));
+  $('gain').value = gainDb; $('gainVal').textContent = (gainDb > 0 ? '+' : '') + gainDb.toFixed(1);
+  if (gainNode) gainNode.gain.setTargetAtTime(Math.pow(10, gainDb / 20), ac.currentTime, 0.01);
+  store.set('gain', gainDb);
+}
+$('gain').oninput = e => setGain(+e.target.value);
+$('gUp').onclick = () => setGain(gainDb + 0.5);
+$('gDn').onclick = () => setGain(gainDb - 0.5);
+$('g0').onclick = () => setGain(0);
+
+$('resetBtn').onclick = resetMax;
+$('readouts').querySelector('table').onclick = resetMax;
+function syncToggles(){
+  $('aesBtn').classList.toggle('act', aes);
+  $('tiltBtn').classList.toggle('act', tilt);
+  $('holdBtn').classList.toggle('act', showHold);
+}
+$('aesBtn').onclick = () => { aes = !aes; store.set('aes', aes); syncToggles(); };
+$('tiltBtn').onclick = () => { tilt = !tilt; store.set('tilt', tilt); specHold = null; syncToggles(); };
+$('holdBtn').onclick = () => { showHold = !showHold; store.set('specHold', showHold); specHold = null; syncToggles(); };
+
+setGain(gainDb); syncToggles(); syncSource(); refreshDevices();
+fitCanvas(meterCv); fitCanvas(specCv); drawMeter(); drawSpec();
+if (mode === 'move' && location.protocol !== 'https:') start();
+</script>
+</body>
+</html>
