@@ -265,13 +265,17 @@ function buildPixMap(W){
     const fc = fAtX(x + 0.5, W);
     const b0 = fc * Math.pow(2, -1 / 12) / binHz, b1 = fc * Math.pow(2, 1 / 12) / binHz; // 1/6 octave
     if (b1 - b0 < 1) pixMap.push({ interp: true, b: Math.min(nb - 2, fc / binHz) });
-    else pixMap.push({ interp: false, a: Math.max(1, Math.round(b0)), z: Math.min(nb - 1, Math.round(b1)) });
+    else pixMap.push({ interp: false, b0: Math.max(1, b0), b1: Math.min(nb - 1, b1) });
   }
   specHold = null; specSmooth = null;
 }
 const NOTES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 function noteName(f){ const m = Math.round(69 + 12 * Math.log2(f / 440)); return NOTES[(m % 12 + 12) % 12] + (Math.floor(m / 12) - 1); }
 
+// continuous cumulative power (fractional bin edges -> no staircase in the low end)
+function pcum(b){ const i = Math.floor(b); return prefix[i] + (b - i) * specP[i]; }
+// calibration: a sine at 0 dBFS reads 0 dB (one-sided spectrum +6.02, Blackman coherent gain +7.54)
+const CAL = 13.56;
 function drawSpec(dt){
   const W = specCv.width, H = specCv.height, d = DPR;
   const top = tilt ? 6 : 0, bot = -96;
@@ -299,7 +303,7 @@ function drawSpec(dt){
   for (let x = 0; x < W; x++){
     const p = pixMap[x]; let v;
     if (p.interp){ const i = Math.floor(p.b), fr = p.b - i; v = specDb[i] * (1 - fr) + specDb[i + 1] * fr; }
-    else { const m = (prefix[p.z + 1] - prefix[p.a]) / (p.z - p.a + 1); v = m > 0 ? 10 * Math.log10(m) : -200; }
+    else { const m = (pcum(p.b1) - pcum(p.b0)) / (p.b1 - p.b0); v = m > 0 ? 10 * Math.log10(m) : -200; }
     if (tilt) v += 4.5 * Math.log2(fAtX(x + 0.5, W) / 1000);
     vals[x] = isFinite(v) ? v : -200;
   }
@@ -395,7 +399,7 @@ function loop(t){
     const a = 1 - Math.exp(-dt / 1.5);
     let acc = 0; prefix[0] = 0;
     for (let i = 0; i < freqData.length; i++){
-      const p = isFinite(freqData[i]) ? Math.pow(10, freqData[i] / 10) : 0;
+      const p = isFinite(freqData[i]) ? Math.pow(10, (freqData[i] + CAL) / 10) : 0;
       specP[i] += a * (p - specP[i]);
       specDb[i] = specP[i] > 0 ? 10 * Math.log10(specP[i]) : -200;
       acc += specP[i]; prefix[i + 1] = acc;
