@@ -31,11 +31,14 @@
   /* meter + gain */
   .meterRow{display:flex; gap:8px; height:44vh; min-height:280px}
   #meterCv{flex:1 1 0; min-width:0; width:0; height:100%; display:block}
-  .gainCol{flex:none; width:66px; display:flex; flex-direction:column; align-items:center; gap:6px}
-  .gainCol .lbl{font-size:10px; color:var(--dim); letter-spacing:.15em}
+  .gainRow{display:flex; align-items:center; gap:6px}
+  .gainRow .gbtn{width:40px; flex:none}
+  .gainRow #gainVal{width:58px; flex:none}
+  .gainRow .lbl{flex:none}
+  .gainRow .lbl{font-size:10px; color:var(--dim); letter-spacing:.15em}
   #gainVal{font:700 15px var(--mono); color:var(--accent); background:#0b0b0c; border:1px solid var(--line);
     border-radius:6px; width:100%; text-align:center; padding:5px 0}
-  #gain{writing-mode:vertical-lr; direction:rtl; flex:1; width:36px; accent-color:var(--accent)}
+  #gain{flex:1; min-width:0; accent-color:var(--accent)}
   .gbtn{width:100%; height:30px; border:1px solid var(--line); background:#0b0b0c; color:var(--text);
     border-radius:6px; font-size:16px}
 
@@ -52,7 +55,7 @@
   .rowBtns button.act{color:var(--accent); border-color:var(--accent)}
 
   /* spectrum */
-  #specCv{width:100%; height:30vh; min-height:200px; display:block; touch-action:none}
+  #specCv{width:100%; height:42vh; min-height:240px; display:block; touch-action:none}
   .lowPeak{font:600 14px var(--mono); padding:6px 4px 2px; display:flex; justify-content:space-between; gap:8px}
   .lowPeak span.k{color:var(--dim); font:600 10px system-ui; letter-spacing:.12em}
   .bands{display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-top:6px}
@@ -78,18 +81,13 @@
 
 <div class="main">
   <div class="col">
-    <div class="panel">
-      <div class="meterRow">
-        <canvas id="meterCv"></canvas>
-        <div class="gainCol">
-          <div class="lbl">GAIN</div>
-          <div id="gainVal">0.0</div>
-          <button class="gbtn" id="gUp">+</button>
-          <input id="gain" type="range" min="-24" max="24" step="0.5" value="0">
-          <button class="gbtn" id="gDn">−</button>
-          <button class="gbtn" id="g0" style="font-size:11px">0 dB</button>
-        </div>
-      </div>
+    <div class="panel gainRow">
+      <span class="lbl">GAIN</span>
+      <button class="gbtn" id="gDn">−</button>
+      <input id="gain" type="range" min="-24" max="24" step="0.5" value="0">
+      <button class="gbtn" id="gUp">+</button>
+      <div id="gainVal">0.0</div>
+      <button class="gbtn" id="g0" style="font-size:11px">0 dB</button>
     </div>
     <div class="panel" id="readouts">
       <table>
@@ -194,9 +192,10 @@ function resetMax(){ S.rmsMax = [-120, -120]; S.pkMax = [-120, -120]; S.hold = [
 
 // ---------- canvases ----------
 const meterCv = $('meterCv'), specCv = $('specCv');
-const mctx = meterCv.getContext('2d'), sctx = specCv.getContext('2d');
+const mctx = meterCv ? meterCv.getContext('2d') : null, sctx = specCv.getContext('2d');
 let DPR = 1;
 function fitCanvas(cv){
+  if (!cv) return false;
   DPR = window.devicePixelRatio || 1;
   const r = cv.getBoundingClientRect();
   const w = Math.max(1, Math.round(r.width * DPR)), h = Math.max(1, Math.round(r.height * DPR));
@@ -214,6 +213,7 @@ function meterT(db){
 const TICKS = [0, -3, -6, -9, -12, -15, -18, -21, -24, -27, -30, -40, -50, -60];
 
 function drawMeter(){
+  if (!meterCv) return;
   const W = meterCv.width, H = meterCv.height, d = DPR;
   const padT = 10 * d, padB = 22 * d, scaleW = 30 * d, gap = 8 * d;
   const h = H - padT - padB;
@@ -263,7 +263,7 @@ function buildPixMap(W){
   pixMap = [];
   for (let x = 0; x < W; x++){
     const fc = fAtX(x + 0.5, W);
-    const b0 = fc * Math.pow(2, -1 / 12) / binHz, b1 = fc * Math.pow(2, 1 / 12) / binHz; // 1/6 octave
+    const b0 = fc * Math.pow(2, -1 / 6) / binHz, b1 = fc * Math.pow(2, 1 / 6) / binHz; // 1/3 octave
     if (b1 - b0 < 1) pixMap.push({ interp: true, b: Math.min(nb - 2, fc / binHz) });
     else pixMap.push({ interp: false, b0: Math.max(1, b0), b1: Math.min(nb - 1, b1) });
   }
@@ -307,6 +307,10 @@ function drawSpec(dt){
     if (tilt) v += 4.5 * Math.log2(fAtX(x + 0.5, W) / 1000);
     vals[x] = isFinite(v) ? v : -200;
   }
+  { // light smoothing across ~6 css px so the line flows
+    const r = Math.max(1, Math.round(3 * d)), tmp = Float32Array.from(vals);
+    for (let x = 0; x < W; x++){ let s = 0, n = 0; for (let k = Math.max(0, x - r); k <= Math.min(W - 1, x + r); k++){ s += tmp[k]; n++; } vals[x] = s / n; }
+  }
   // peak curve
   if (!specHold || specHold.length !== W) specHold = Float32Array.from(vals);
   const fall = 6 * (dt || 0.016);
@@ -319,7 +323,7 @@ function drawSpec(dt){
   const g = sctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, 'rgba(236,230,216,0.55)'); g.addColorStop(1, 'rgba(236,230,216,0.05)');
   sctx.fillStyle = g; sctx.fill();
-  sctx.strokeStyle = '#ece6d8'; sctx.lineWidth = 1.2 * d;
+  sctx.strokeStyle = '#ece6d8'; sctx.lineWidth = 1.5 * d; sctx.lineJoin = 'round';
   sctx.beginPath(); for (let x = 0; x < W; x++) x ? sctx.lineTo(x, y(vals[x])) : sctx.moveTo(x, y(vals[x])); sctx.stroke();
   if (showHold){
     sctx.strokeStyle = 'rgba(232,176,74,0.8)'; sctx.lineWidth = 1 * d;
