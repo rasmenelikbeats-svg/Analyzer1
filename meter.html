@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0e0f">
+<title>Meter</title>
+<style>
+  :root{
+    --bg:#0e0e0f; --panel:#161618; --line:#2a2a2e; --text:#ece6d8; --dim:#8d887d;
+    --accent:#e8b04a; --red:#e5483b; --green:#86c286;
+    --mono: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior:none}
+  body{display:flex; flex-direction:column; padding:10px 10px calc(10px + env(safe-area-inset-bottom)); gap:10px; min-height:100%}
+
+  header{display:flex; gap:8px; align-items:center}
+  #startBtn{flex:1; height:52px; border:0; border-radius:10px; background:var(--accent); color:#1a1408;
+    font-size:18px; font-weight:800; letter-spacing:.12em}
+  #startBtn.on{background:#2a2a2e; color:var(--text); box-shadow: inset 0 0 0 2px var(--red)}
+  .small{height:34px; border:1px solid var(--line); background:var(--panel); color:var(--dim);
+    border-radius:8px; font-size:12px; padding:0 8px}
+  #devSel{max-width:34vw}
+  #status{font:11px var(--mono); color:var(--dim); min-height:14px; margin-top:-4px}
+
+  .main{display:flex; flex-direction:column; gap:10px; flex:1}
+  .panel{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:8px}
+
+  /* meter + gain */
+  .meterRow{display:flex; gap:8px; height:44vh; min-height:280px}
+  #meterCv{flex:1 1 0; min-width:0; width:0; height:100%; display:block}
+  .gainCol{flex:none; width:66px; display:flex; flex-direction:column; align-items:center; gap:6px}
+  .gainCol .lbl{font-size:10px; color:var(--dim); letter-spacing:.15em}
+  #gainVal{font:700 15px var(--mono); color:var(--accent); background:#0b0b0c; border:1px solid var(--line);
+    border-radius:6px; width:100%; text-align:center; padding:5px 0}
+  #gain{writing-mode:vertical-lr; direction:rtl; flex:1; width:36px; accent-color:var(--accent)}
+  .gbtn{width:100%; height:30px; border:1px solid var(--line); background:#0b0b0c; color:var(--text);
+    border-radius:6px; font-size:16px}
+
+  /* readouts */
+  table{width:100%; border-collapse:separate; border-spacing:4px; font-family:var(--mono)}
+  th{font:600 10px system-ui; color:var(--dim); letter-spacing:.12em; text-align:left; padding-left:2px}
+  th.c{text-align:center}
+  td.num{background:#0b0b0c; border:1px solid var(--line); border-radius:6px; text-align:center;
+    font-size:20px; font-weight:700; padding:6px 0; font-variant-numeric:tabular-nums}
+  td.num.clip{color:var(--red); border-color:var(--red)}
+  td.num.hold{color:var(--accent)}
+  .rowBtns{display:flex; gap:6px; margin-top:4px}
+  .rowBtns button{flex:1}
+  .rowBtns button.act{color:var(--accent); border-color:var(--accent)}
+
+  /* spectrum */
+  #specCv{width:100%; height:30vh; min-height:200px; display:block; touch-action:none}
+  .lowPeak{font:600 14px var(--mono); padding:6px 4px 2px; display:flex; justify-content:space-between; gap:8px}
+  .lowPeak span.k{color:var(--dim); font:600 10px system-ui; letter-spacing:.12em}
+  .bands{display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-top:6px}
+  .band{background:#0b0b0c; border:1px solid var(--line); border-radius:6px; text-align:center; padding:4px 0}
+  .band .k{font:600 9px system-ui; color:var(--dim); letter-spacing:.12em}
+  .band .v{font:700 15px var(--mono)}
+
+  @media (orientation:landscape) and (min-width:700px){
+    .main{flex-direction:row}
+    .main > .col{flex:1; display:flex; flex-direction:column; gap:10px}
+    .meterRow{height:58vh}
+    #specCv{height:55vh}
+  }
+</style>
+</head>
+<body>
+<header>
+  <button id="startBtn">START</button>
+  <button id="refreshBtn" class="small" title="Zoek apparaten">⟳</button>
+  <select id="devSel" class="small"><option value="">Standaard input</option></select>
+</header>
+<div id="status">Klaar. Sluit de SP aan via USB-C en druk START.</div>
+
+<div class="main">
+  <div class="col">
+    <div class="panel">
+      <div class="meterRow">
+        <canvas id="meterCv"></canvas>
+        <div class="gainCol">
+          <div class="lbl">GAIN</div>
+          <div id="gainVal">0.0</div>
+          <button class="gbtn" id="gUp">+</button>
+          <input id="gain" type="range" min="-24" max="24" step="0.5" value="0">
+          <button class="gbtn" id="gDn">−</button>
+          <button class="gbtn" id="g0" style="font-size:11px">0 dB</button>
+        </div>
+      </div>
+    </div>
+    <div class="panel" id="readouts">
+      <table>
+        <tr><th></th><th class="c">L</th><th class="c">R</th></tr>
+        <tr><th>RMS</th><td class="num" id="rmsL">−∞</td><td class="num" id="rmsR">−∞</td></tr>
+        <tr><th>RMS MAX</th><td class="num hold" id="rmsMaxL">−∞</td><td class="num hold" id="rmsMaxR">−∞</td></tr>
+        <tr><th>PEAK MAX</th><td class="num hold" id="pkMaxL">−∞</td><td class="num hold" id="pkMaxR">−∞</td></tr>
+        <tr><th>CREST</th><td class="num" id="crL">–</td><td class="num" id="crR">–</td></tr>
+      </table>
+      <div class="rowBtns">
+        <button class="small" id="resetBtn">RESET MAX</button>
+        <button class="small" id="aesBtn">RMS +3 dB (AES)</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="panel">
+      <canvas id="specCv"></canvas>
+      <div class="lowPeak"><span class="k">LOW PEAK</span><span id="lowPeak">–</span></div>
+      <div class="bands">
+        <div class="band"><div class="k">SUB 20–60</div><div class="v" id="bSub">–</div></div>
+        <div class="band"><div class="k">LOW 60–250</div><div class="v" id="bLow">–</div></div>
+        <div class="band"><div class="k">MID 250–2k</div><div class="v" id="bMid">–</div></div>
+        <div class="band"><div class="k">HIGH 2k–20k</div><div class="v" id="bHigh">–</div></div>
+      </div>
+      <div class="rowBtns">
+        <button class="small" id="tiltBtn">TILT 4.5 dB/oct</button>
+        <button class="small" id="holdBtn">PEAK CURVE</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ---------- AudioWorklet: sample-accurate peak + 300 ms sliding-window RMS ----------
+const WORKLET = `
+class MeterProc extends AudioWorkletProcessor {
+  constructor(){
+    super();
+    this.win = Math.max(1, Math.round(0.3 * sampleRate / 128));
+    this.sq = [new Float64Array(this.win), new Float64Array(this.win)];
+    this.pk = [new Float32Array(this.win), new Float32Array(this.win)];
+    this.sum = [0, 0]; this.i = 0; this.inst = [0, 0]; this.cnt = 0; this.n = 0;
+    this.postEvery = Math.max(1, Math.round(0.016 * sampleRate / 128));
+  }
+  process(inputs){
+    const inp = inputs[0];
+    if (!inp || inp.length === 0) return true;
+    let n = 128;
+    for (let c = 0; c < 2; c++){
+      const d = inp[Math.min(c, inp.length - 1)];
+      n = d.length;
+      let s = 0, p = 0;
+      for (let k = 0; k < d.length; k++){ const v = d[k]; s += v * v; const a = v < 0 ? -v : v; if (a > p) p = a; }
+      this.sum[c] += s - this.sq[c][this.i];
+      this.sq[c][this.i] = s; this.pk[c][this.i] = p;
+      if (p > this.inst[c]) this.inst[c] = p;
+    }
+    this.n = n;
+    this.i = (this.i + 1) % this.win;
+    if (this.i === 0){ // kill float drift
+      for (let c = 0; c < 2; c++){ let t = 0; const a = this.sq[c]; for (let k = 0; k < a.length; k++) t += a[k]; this.sum[c] = t; }
+    }
+    if (++this.cnt >= this.postEvery){
+      this.cnt = 0;
+      const out = new Float32Array(6);
+      for (let c = 0; c < 2; c++){
+        out[c] = Math.sqrt(Math.max(this.sum[c], 0) / (this.win * this.n));
+        let m = 0; const a = this.pk[c]; for (let k = 0; k < a.length; k++) if (a[k] > m) m = a[k];
+        out[2 + c] = m; out[4 + c] = this.inst[c]; this.inst[c] = 0;
+      }
+      this.port.postMessage(out);
+    }
+    return true;
+  }
+}
+registerProcessor('meter-proc', MeterProc);`;
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+const toDb = v => v > 0 ? 20 * Math.log10(v) : -Infinity;
+const fmt = (db, plus) => (isFinite(db) && db > -120) ? ((plus && db > 0 ? '+' : '') + db.toFixed(1)) : '−∞';
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+};
+const setStatus = t => $('status').textContent = t;
+
+// ---------- state ----------
+let ac = null, stream = null, src = null, gainNode = null, node = null, analyser = null, mute = null;
+let running = false, wakeLock = null, raf = 0;
+let aes = store.get('aes', false), tilt = store.get('tilt', true), showHold = store.get('specHold', true);
+let gainDb = store.get('gain', 0);
+
+const S = {
+  rmsRaw: [0, 0], wpk: [0, 0], pend: [0, 0],
+  peakLine: [-120, -120], hold: [-120, -120], holdT: [0, 0],
+  rmsMax: [-120, -120], pkMax: [-120, -120]
+};
+function resetMax(){ S.rmsMax = [-120, -120]; S.pkMax = [-120, -120]; S.hold = [-120, -120]; specHold = null; }
+
+// ---------- canvases ----------
+const meterCv = $('meterCv'), specCv = $('specCv');
+const mctx = meterCv.getContext('2d'), sctx = specCv.getContext('2d');
+let DPR = 1;
+function fitCanvas(cv){
+  DPR = window.devicePixelRatio || 1;
+  const r = cv.getBoundingClientRect();
+  const w = Math.max(1, Math.round(r.width * DPR)), h = Math.max(1, Math.round(r.height * DPR));
+  if (cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; return true; }
+  return false;
+}
+new ResizeObserver(() => { fitCanvas(meterCv); if (fitCanvas(specCv)) pixMap = null; if (!running){ drawMeter(); drawSpec(); } })
+  .observe(document.body);
+
+// meter scale: -60..-30 takes bottom 25 %, -30..0 takes top 75 %
+function meterT(db){
+  const d = Math.max(-60, Math.min(0, db));
+  return d >= -30 ? 0.25 + 0.75 * (d + 30) / 30 : 0.25 * (d + 60) / 30;
+}
+const TICKS = [0, -3, -6, -9, -12, -15, -18, -21, -24, -27, -30, -40, -50, -60];
+
+function drawMeter(){
+  const W = meterCv.width, H = meterCv.height, d = DPR;
+  const padT = 10 * d, padB = 22 * d, scaleW = 30 * d, gap = 8 * d;
+  const h = H - padT - padB;
+  const y = db => padT + h - meterT(db) * h;
+  mctx.clearRect(0, 0, W, H);
+  const barW = (W - scaleW - gap * 2) / 2;
+  const xs = [scaleW + gap * 0.5, scaleW + gap * 1.5 + barW];
+
+  // track + ticks
+  mctx.font = `${10 * d}px ui-monospace, monospace`;
+  mctx.textAlign = 'right'; mctx.textBaseline = 'middle';
+  for (const t of TICKS){
+    const yy = Math.round(y(t)) + 0.5;
+    mctx.fillStyle = t === -18 ? '#e8b04a' : '#8d887d';
+    mctx.fillText(t === 0 ? '0' : String(t), scaleW - 4 * d, yy);
+    mctx.strokeStyle = t === 0 ? '#5a2a26' : '#26262a'; mctx.lineWidth = 1;
+    mctx.beginPath(); mctx.moveTo(scaleW, yy); mctx.lineTo(W, yy); mctx.stroke();
+  }
+  const grad = mctx.createLinearGradient(0, padT + h, 0, padT);
+  const t18 = meterT(-18), t6 = meterT(-6), t3 = meterT(-3);
+  grad.addColorStop(0, '#4f7a4f'); grad.addColorStop(t18, '#86c286');
+  grad.addColorStop(Math.min(1, t18 + 0.001), '#e8d9a8'); grad.addColorStop(t6, '#e8b04a');
+  grad.addColorStop(Math.min(1, t6 + 0.001), '#e8853a'); grad.addColorStop(t3, '#e5483b'); grad.addColorStop(1, '#ff3b2f');
+
+  for (let c = 0; c < 2; c++){
+    const x = xs[c];
+    mctx.fillStyle = 'rgba(255,255,255,0.03)';
+    mctx.fillRect(x, padT, barW, h);
+    const rmsDb = toDb(S.rmsRaw[c]) + (aes ? 3.01 : 0);
+    if (rmsDb > -60){ const yt = y(rmsDb); mctx.fillStyle = grad; mctx.fillRect(x, yt, barW, padT + h - yt); }
+    if (S.peakLine[c] > -60){ mctx.fillStyle = '#f4f0e6'; mctx.fillRect(x, y(S.peakLine[c]) - 1 * d, barW, 2 * d); }
+    if (S.hold[c] > -60){ mctx.fillStyle = S.hold[c] >= -0.1 ? '#ff3b2f' : '#e8b04a'; mctx.fillRect(x, y(S.hold[c]) - 1.5 * d, barW, 3 * d); }
+    mctx.fillStyle = '#8d887d'; mctx.textAlign = 'center'; mctx.textBaseline = 'alphabetic';
+    mctx.font = `600 ${11 * d}px system-ui`;
+    mctx.fillText(c ? 'R' : 'L', x + barW / 2, H - 6 * d);
+    mctx.font = `${10 * d}px ui-monospace, monospace`; mctx.textAlign = 'right'; mctx.textBaseline = 'middle';
+  }
+}
+
+// ---------- spectrum ----------
+const FMIN = 20, FMAX = 20000;
+let freqData = null, specP = null, specDb = null, prefix = null, pixMap = null, specHold = null, specSmooth = null, cursor = null, cursorT = 0;
+const fAtX = (x, W) => FMIN * Math.pow(FMAX / FMIN, x / W);
+const xAtF = (f, W) => W * Math.log(f / FMIN) / Math.log(FMAX / FMIN);
+function buildPixMap(W){
+  const binHz = ac.sampleRate / analyser.fftSize, nb = analyser.frequencyBinCount;
+  pixMap = [];
+  for (let x = 0; x < W; x++){
+    const fc = fAtX(x + 0.5, W);
+    const b0 = fc * Math.pow(2, -1 / 12) / binHz, b1 = fc * Math.pow(2, 1 / 12) / binHz; // 1/6 octave
+    if (b1 - b0 < 1) pixMap.push({ interp: true, b: Math.min(nb - 2, fc / binHz) });
+    else pixMap.push({ interp: false, a: Math.max(1, Math.round(b0)), z: Math.min(nb - 1, Math.round(b1)) });
+  }
+  specHold = null; specSmooth = null;
+}
+const NOTES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function noteName(f){ const m = Math.round(69 + 12 * Math.log2(f / 440)); return NOTES[(m % 12 + 12) % 12] + (Math.floor(m / 12) - 1); }
+
+function drawSpec(dt){
+  const W = specCv.width, H = specCv.height, d = DPR;
+  const top = tilt ? 6 : 0, bot = -96;
+  const padB = 16 * d;
+  const h = H - padB;
+  const y = db => h * (top - Math.max(bot, Math.min(top, db))) / (top - bot);
+  sctx.clearRect(0, 0, W, H);
+  // grid
+  sctx.font = `${10 * d}px ui-monospace, monospace`; sctx.textBaseline = 'alphabetic'; sctx.textAlign = 'center';
+  for (const f of [30, 50, 100, 200, 500, 1000, 2000, 5000, 10000]){
+    const x = Math.round(xAtF(f, W)) + 0.5;
+    sctx.strokeStyle = '#26262a'; sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, h); sctx.stroke();
+    sctx.fillStyle = '#8d887d'; sctx.fillText(f >= 1000 ? (f / 1000) + 'k' : String(f), x, H - 3 * d);
+  }
+  sctx.textAlign = 'left';
+  for (let db = top - (top % 12); db >= bot; db -= 12){
+    const yy = Math.round(y(db)) + 0.5;
+    sctx.strokeStyle = '#222226'; sctx.beginPath(); sctx.moveTo(0, yy); sctx.lineTo(W, yy); sctx.stroke();
+    sctx.fillStyle = '#5f5b53'; sctx.fillText(String(db), 3 * d, yy - 2 * d);
+  }
+  if (!running || !specDb) return;
+  if (!pixMap || pixMap.length !== W) buildPixMap(W);
+
+  const vals = new Float32Array(W);
+  for (let x = 0; x < W; x++){
+    const p = pixMap[x]; let v;
+    if (p.interp){ const i = Math.floor(p.b), fr = p.b - i; v = specDb[i] * (1 - fr) + specDb[i + 1] * fr; }
+    else { const m = (prefix[p.z + 1] - prefix[p.a]) / (p.z - p.a + 1); v = m > 0 ? 10 * Math.log10(m) : -200; }
+    if (tilt) v += 4.5 * Math.log2(fAtX(x + 0.5, W) / 1000);
+    vals[x] = isFinite(v) ? v : -200;
+  }
+  // peak curve
+  if (!specHold || specHold.length !== W) specHold = Float32Array.from(vals);
+  const fall = 6 * (dt || 0.016);
+  for (let x = 0; x < W; x++) specHold[x] = Math.max(vals[x], specHold[x] - fall);
+
+  // fill
+  sctx.beginPath(); sctx.moveTo(0, h);
+  for (let x = 0; x < W; x++) sctx.lineTo(x, y(vals[x]));
+  sctx.lineTo(W, h); sctx.closePath();
+  const g = sctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, 'rgba(236,230,216,0.55)'); g.addColorStop(1, 'rgba(236,230,216,0.05)');
+  sctx.fillStyle = g; sctx.fill();
+  sctx.strokeStyle = '#ece6d8'; sctx.lineWidth = 1.2 * d;
+  sctx.beginPath(); for (let x = 0; x < W; x++) x ? sctx.lineTo(x, y(vals[x])) : sctx.moveTo(x, y(vals[x])); sctx.stroke();
+  if (showHold){
+    sctx.strokeStyle = 'rgba(232,176,74,0.8)'; sctx.lineWidth = 1 * d;
+    sctx.beginPath(); for (let x = 0; x < W; x++) x ? sctx.lineTo(x, y(specHold[x])) : sctx.moveTo(x, y(specHold[x])); sctx.stroke();
+  }
+  // touch cursor
+  if (cursor !== null && performance.now() < cursorT){
+    const x = Math.max(0, Math.min(W - 1, cursor * d));
+    const f = fAtX(x, W);
+    const binHz = ac.sampleRate / analyser.fftSize;
+    const raw = specDb[Math.min(specDb.length - 1, Math.round(f / binHz))];
+    sctx.strokeStyle = '#e8b04a'; sctx.lineWidth = 1 * d;
+    sctx.beginPath(); sctx.moveTo(x + 0.5, 0); sctx.lineTo(x + 0.5, h); sctx.stroke();
+    const label = `${f < 1000 ? f.toFixed(0) + ' Hz' : (f / 1000).toFixed(2) + ' kHz'}  ${noteName(f)}  ${raw.toFixed(1)} dB`;
+    sctx.font = `700 ${12 * d}px ui-monospace, monospace`;
+    const tw = sctx.measureText(label).width + 10 * d;
+    const lx = Math.min(W - tw - 2 * d, Math.max(2 * d, x - tw / 2));
+    sctx.fillStyle = 'rgba(14,14,15,0.9)'; sctx.fillRect(lx, 4 * d, tw, 20 * d);
+    sctx.fillStyle = '#e8b04a'; sctx.textAlign = 'left'; sctx.textBaseline = 'middle';
+    sctx.fillText(label, lx + 5 * d, 14 * d);
+  }
+}
+specCv.addEventListener('pointerdown', e => { specCv.setPointerCapture(e.pointerId); setCursor(e); });
+specCv.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'mouse') setCursor(e); });
+specCv.addEventListener('pointerup', () => { cursorT = performance.now() + 2500; });
+function setCursor(e){ const r = specCv.getBoundingClientRect(); cursor = e.clientX - r.left; cursorT = performance.now() + 60000; }
+
+function updateSpecText(){
+  if (!specDb) return;
+  const binHz = ac.sampleRate / analyser.fftSize;
+  // low peak 25–250 Hz with parabolic interpolation
+  const a = Math.ceil(25 / binHz), z = Math.floor(250 / binHz);
+  let bi = a, bv = -Infinity;
+  for (let i = a; i <= z; i++) if (specDb[i] > bv){ bv = specDb[i]; bi = i; }
+  if (bv > -75){
+    const l = specDb[bi - 1], c = specDb[bi], r = specDb[bi + 1];
+    const den = l - 2 * c + r; const delta = den !== 0 ? 0.5 * (l - r) / den : 0;
+    const f = (bi + Math.max(-0.5, Math.min(0.5, delta))) * binHz;
+    $('lowPeak').textContent = `${f.toFixed(1)} Hz · ${noteName(f)} · ${bv.toFixed(1)} dB`;
+  } else $('lowPeak').textContent = '–';
+  // band energies
+  const band = (f0, f1) => {
+    let s = 0; const i0 = Math.max(1, Math.round(f0 / binHz)), i1 = Math.min(specDb.length - 1, Math.round(f1 / binHz));
+    for (let i = i0; i <= i1; i++) s += Math.pow(10, specDb[i] / 10);
+    return s > 0 ? 10 * Math.log10(s) : -Infinity;
+  };
+  $('bSub').textContent = fmt(band(20, 60)); $('bLow').textContent = fmt(band(60, 250));
+  $('bMid').textContent = fmt(band(250, 2000)); $('bHigh').textContent = fmt(band(2000, 20000));
+}
+
+// ---------- readouts ----------
+function updateText(){
+  for (let c = 0; c < 2; c++){
+    const s = c ? 'R' : 'L';
+    const rmsRawDb = toDb(S.rmsRaw[c]);
+    $('rms' + s).textContent = fmt(rmsRawDb + (aes ? 3.01 : 0));
+    $('rmsMax' + s).textContent = fmt(S.rmsMax[c] + (aes ? 3.01 : 0));
+    const pk = $('pkMax' + s); pk.textContent = fmt(S.pkMax[c]); pk.classList.toggle('clip', S.pkMax[c] >= -0.1);
+    const cr = toDb(S.wpk[c]) - rmsRawDb;
+    $('cr' + s).textContent = (isFinite(cr) && rmsRawDb > -90) ? cr.toFixed(1) : '–';
+  }
+}
+
+// ---------- main loop ----------
+let last = 0, lastText = 0, lastSpecText = 0;
+function loop(t){
+  if (!running) return;
+  const dt = last ? Math.min(0.1, (t - last) / 1000) : 0.016; last = t;
+  for (let c = 0; c < 2; c++){
+    const inst = toDb(S.pend[c]); S.pend[c] = 0;
+    S.peakLine[c] = Math.max(inst, S.peakLine[c] - 20 * dt);
+    if (S.peakLine[c] >= S.hold[c]){ S.hold[c] = S.peakLine[c]; S.holdT[c] = t; }
+    else if (t - S.holdT[c] > 2000) S.hold[c] = Math.max(S.peakLine[c], S.hold[c] - 20 * dt);
+  }
+  analyser.getFloatFrequencyData(freqData);
+  { // ~1.5 s power average, frame-rate independent
+    const a = 1 - Math.exp(-dt / 1.5);
+    let acc = 0; prefix[0] = 0;
+    for (let i = 0; i < freqData.length; i++){
+      const p = isFinite(freqData[i]) ? Math.pow(10, freqData[i] / 10) : 0;
+      specP[i] += a * (p - specP[i]);
+      specDb[i] = specP[i] > 0 ? 10 * Math.log10(specP[i]) : -200;
+      acc += specP[i]; prefix[i + 1] = acc;
+    }
+  }
+  drawMeter(); drawSpec(dt);
+  if (t - lastText > 110){ updateText(); lastText = t; }
+  if (t - lastSpecText > 180){ updateSpecText(); lastSpecText = t; }
+  raf = requestAnimationFrame(loop);
+}
+
+// ---------- audio ----------
+async function refreshDevices(){
+  try {
+    const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+    const sel = $('devSel'), cur = sel.value || store.get('dev', '');
+    sel.innerHTML = '';
+    const o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Standaard input'; sel.appendChild(o0);
+    list.forEach((d, i) => {
+      if (!d.deviceId || d.deviceId === 'default') return;
+      const o = document.createElement('option'); o.value = d.deviceId;
+      o.textContent = d.label || ('Input ' + (i + 1)); sel.appendChild(o);
+    });
+    if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+  } catch(e){}
+}
+
+async function openStream(){
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (src){ try { src.disconnect(); } catch(e){} src = null; }
+  const id = $('devSel').value || store.get('dev', '');
+  const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 } };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...base, deviceId: { exact: id } } : base });
+  } catch(e){
+    if (id && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')){
+      stream = await navigator.mediaDevices.getUserMedia({ audio: base });
+    } else throw e;
+  }
+  src = ac.createMediaStreamSource(stream);
+  src.connect(gainNode);
+  const tr = stream.getAudioTracks()[0], s = tr.getSettings();
+  await refreshDevices();
+  if (s.deviceId && [...$('devSel').options].some(o => o.value === s.deviceId)){ $('devSel').value = s.deviceId; store.set('dev', s.deviceId); }
+  setStatus(`${tr.label || 'Input'} · ${(ac.sampleRate / 1000).toFixed(1)} kHz · ${s.channelCount || '?'} ch`);
+  tr.onended = () => setStatus('Input weggevallen. Check de kabel en druk ⟳ of START.');
+}
+
+async function start(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    setStatus('Geen audio-toegang: open via https (GitHub Pages), niet als lokaal bestand.'); return;
+  }
+  try {
+    ac = new AudioContext({ latencyHint: 'interactive' });
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    await ac.audioWorklet.addModule(url);
+    gainNode = ac.createGain(); gainNode.gain.value = Math.pow(10, gainDb / 20);
+    node = new AudioWorkletNode(ac, 'meter-proc', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+      channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
+    node.port.onmessage = e => {
+      const v = e.data;
+      for (let c = 0; c < 2; c++){
+        S.rmsRaw[c] = v[c]; S.wpk[c] = v[2 + c];
+        if (v[4 + c] > S.pend[c]) S.pend[c] = v[4 + c];
+        const r = toDb(v[c]), p = toDb(v[4 + c]);
+        if (r > S.rmsMax[c]) S.rmsMax[c] = r;
+        if (p > S.pkMax[c]) S.pkMax[c] = p;
+      }
+    };
+    analyser = ac.createAnalyser();
+    analyser.fftSize = 16384; analyser.smoothingTimeConstant = 0;
+    analyser.minDecibels = -120; analyser.maxDecibels = 0;
+    freqData = new Float32Array(analyser.frequencyBinCount);
+    specP = new Float32Array(freqData.length); specDb = new Float32Array(freqData.length).fill(-200);
+    prefix = new Float64Array(freqData.length + 1);
+    mute = ac.createGain(); mute.gain.value = 0;
+    gainNode.connect(node); gainNode.connect(analyser);
+    node.connect(mute); analyser.connect(mute); mute.connect(ac.destination);
+    await openStream();
+    if (ac.state !== 'running') await ac.resume();
+    running = true; pixMap = null; resetMax();
+    $('startBtn').textContent = 'STOP'; $('startBtn').classList.add('on');
+    lockScreen();
+    last = 0; raf = requestAnimationFrame(loop);
+  } catch(e){
+    setStatus('Fout: ' + (e.name === 'NotAllowedError' ? 'microfoon-toegang geweigerd.' : (e.message || e.name)));
+    stop();
+  }
+}
+
+function stop(){
+  running = false; cancelAnimationFrame(raf);
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (ac){ ac.close().catch(() => {}); ac = null; }
+  src = node = analyser = gainNode = mute = null;
+  if (wakeLock){ wakeLock.release().catch(() => {}); wakeLock = null; }
+  $('startBtn').textContent = 'START'; $('startBtn').classList.remove('on');
+  S.rmsRaw = [0, 0]; S.peakLine = [-120, -120]; drawMeter(); drawSpec();
+}
+
+async function lockScreen(){
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e){}
+}
+document.addEventListener('visibilitychange', () => { if (running && document.visibilityState === 'visible') lockScreen(); });
+
+// ---------- UI ----------
+$('startBtn').onclick = () => running ? stop() : start();
+$('refreshBtn').onclick = async () => { await refreshDevices(); if (running) openStream().catch(e => setStatus('Fout: ' + e.message)); };
+$('devSel').onchange = () => { store.set('dev', $('devSel').value); if (running) openStream().catch(e => setStatus('Fout: ' + e.message)); };
+if (navigator.mediaDevices) navigator.mediaDevices.ondevicechange = refreshDevices;
+
+function setGain(db){
+  gainDb = Math.max(-24, Math.min(24, Math.round(db * 2) / 2));
+  $('gain').value = gainDb; $('gainVal').textContent = (gainDb > 0 ? '+' : '') + gainDb.toFixed(1);
+  if (gainNode) gainNode.gain.setTargetAtTime(Math.pow(10, gainDb / 20), ac.currentTime, 0.01);
+  store.set('gain', gainDb);
+}
+$('gain').oninput = e => setGain(+e.target.value);
+$('gUp').onclick = () => setGain(gainDb + 0.5);
+$('gDn').onclick = () => setGain(gainDb - 0.5);
+$('g0').onclick = () => setGain(0);
+
+$('resetBtn').onclick = resetMax;
+$('readouts').querySelector('table').onclick = resetMax;
+function syncToggles(){
+  $('aesBtn').classList.toggle('act', aes);
+  $('tiltBtn').classList.toggle('act', tilt);
+  $('holdBtn').classList.toggle('act', showHold);
+}
+$('aesBtn').onclick = () => { aes = !aes; store.set('aes', aes); syncToggles(); };
+$('tiltBtn').onclick = () => { tilt = !tilt; store.set('tilt', tilt); specHold = null; syncToggles(); };
+$('holdBtn').onclick = () => { showHold = !showHold; store.set('specHold', showHold); specHold = null; syncToggles(); };
+
+setGain(gainDb); syncToggles(); refreshDevices();
+fitCanvas(meterCv); fitCanvas(specCv); drawMeter(); drawSpec();
+</script>
+</body>
+</html>
