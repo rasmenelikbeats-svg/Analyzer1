@@ -237,7 +237,10 @@ const S = {
   peakLine: [-120, -120], hold: [-120, -120], holdT: [0, 0],
   rmsMax: [-120, -120], pkMax: [-120, -120], corr: [NaN, NaN], crMax: [-1, -1], intS: [0, 0], intN: [0, 0]
 };
-function resetMax(){ S.rmsMax = [-120, -120]; S.pkMax = [-120, -120]; S.crMax = [-1, -1]; S.intS = [0, 0]; S.intN = [0, 0]; S.hold = [-120, -120]; specHold = null; }
+function resetMax(){ S.rmsMax = [-120, -120]; S.pkMax = [-120, -120]; S.crMax = [-1, -1]; S.intS = [0, 0]; S.intN = [0, 0]; S.hold = [-120, -120]; specHold = null;
+  if (specP){ specP.fill(0); specDb.fill(-200); prefix.fill(0); } // spectrum average starts fresh too
+  if (typeof setStatus === 'function') setStatus('Gereset.');
+}
 
 // ---------- canvases ----------
 const meterCv = $('meterCv'), specCv = $('specCv');
@@ -312,7 +315,7 @@ function buildPixMap(W){
   pixMap = [];
   for (let x = 0; x < W; x++){
     const fc = fAtX(x + 0.5, W);
-    const b0 = fc * Math.pow(2, -1 / 6) / binHz, b1 = fc * Math.pow(2, 1 / 6) / binHz; // 1/3 octave
+    const b0 = fc * Math.pow(2, -1 / 24) / binHz, b1 = fc * Math.pow(2, 1 / 24) / binHz; // 1/12 octave boxes; smoothed after
     if (b1 - b0 < 1) pixMap.push({ interp: true, b: Math.min(nb - 2, fc / binHz) });
     else pixMap.push({ interp: false, b0: Math.max(1, b0), b1: Math.min(nb - 1, b1) });
   }
@@ -330,11 +333,20 @@ const CURVE_N = 240;
 const curveF = Array.from({ length: CURVE_N }, (_, k) => 20 * Math.pow(1000, k / (CURVE_N - 1)));
 const CCOL = { kick: '#ff5a4a', snare: '#4ea8ff', hat: '#f2e14c', bass: '#c77dff', sample: '#3fe0c5' };
 let curves = store.get('mixCurves', {}), curveOn = store.get('mixCurvesOn', {});
-function smoothedAt(f){ // 1/3-octave smoothed level (dB, no tilt) of the current averaged spectrum
-  const binHz = ac.sampleRate / analyser.fftSize;
-  const b0 = Math.max(1, f * Math.pow(2, -1 / 6) / binHz), b1 = Math.min(specDb.length - 1, f * Math.pow(2, 1 / 6) / binHz);
-  if (b1 - b0 < 1){ const i = Math.min(specDb.length - 2, Math.floor(f / binHz)); return specDb[i]; }
-  const m = (pcum(b1) - pcum(b0)) / (b1 - b0); return m > 0 ? 10 * Math.log10(m) : -200;
+const GSIG = 1 / 7; // gaussian sigma in octaves (FWHM ~1/3 octave)
+let gK = null, gKW = 0;
+function gaussKernel(W){
+  if (gK && gKW === W) return gK;
+  const pxPerOct = W / Math.log2(FMAX / FMIN), sig = Math.max(1, GSIG * pxPerOct), r = Math.ceil(3 * sig);
+  gK = new Float64Array(2 * r + 1); for (let k = -r; k <= r; k++) gK[k + r] = Math.exp(-0.5 * (k / sig) ** 2);
+  gKW = W; return gK;
+}
+function smoothedAt(f){ // gaussian ~1/3-octave smoothed level (dB, no tilt) of the current averaged spectrum
+  const binHz = ac.sampleRate / analyser.fftSize, nb = specP.length - 1;
+  const i0 = Math.max(1, Math.floor(f * Math.pow(2, -3 * GSIG) / binHz)), i1 = Math.min(nb, Math.ceil(f * Math.pow(2, 3 * GSIG) / binHz));
+  let s0 = 0, w0 = 0;
+  for (let i = i0; i <= i1; i++){ const o = Math.log2(i * binHz / f) / GSIG, w = Math.exp(-0.5 * o * o); s0 += specP[i] * w; w0 += w; }
+  const m = w0 > 0 ? s0 / w0 : 0; return m > 0 ? 10 * Math.log10(m) : -200;
 }
 function snapshotCurve(){ if (!specDb || !ac) return null; return curveF.map(f => Math.round(smoothedAt(f) * 10) / 10); }
 function drawCurves(W, d, y){
@@ -384,9 +396,14 @@ function drawSpec(dt){
     if (tilt) v += 4.5 * Math.log2(fAtX(x + 0.5, W) / 1000);
     vals[x] = isFinite(v) ? v : -200;
   }
-  { // light smoothing across ~6 css px so the line flows
-    const r = Math.max(1, Math.round(3 * d)), tmp = Float32Array.from(vals);
-    for (let x = 0; x < W; x++){ let s = 0, n = 0; for (let k = Math.max(0, x - r); k <= Math.min(W - 1, x + r); k++){ s += tmp[k]; n++; } vals[x] = s / n; }
+  { // gaussian smoothing over ~1/3 octave (FWHM), in power: tones show as rounded peaks, not flat plateaus
+    const K = gaussKernel(W), r = (K.length - 1) / 2, pw = new Float64Array(W);
+    for (let x = 0; x < W; x++) pw[x] = vals[x] > -199 ? Math.pow(10, vals[x] / 10) : 0;
+    for (let x = 0; x < W; x++){
+      let s0 = 0, w0 = 0;
+      for (let k = -r; k <= r; k++){ const xx = x + k; if (xx < 0 || xx >= W) continue; s0 += pw[xx] * K[k + r]; w0 += K[k + r]; }
+      const m = w0 > 0 ? s0 / w0 : 0; vals[x] = m > 0 ? 10 * Math.log10(m) : -200;
+    }
   }
   // peak curve
   if (!specHold || specHold.length !== W) specHold = Float32Array.from(vals);
@@ -433,8 +450,7 @@ function updateSpecText(){
   if (!specDb) return;
   const binHz = ac.sampleRate / analyser.fftSize;
   // low peak 25–250 Hz on the 1/3-octave smoothed curve (what you see, like SPAN), then refined
-  const sm = f => { const b0 = Math.max(1, f * Math.pow(2, -1 / 6) / binHz), b1 = Math.min(specDb.length - 1, f * Math.pow(2, 1 / 6) / binHz);
-    const m = (pcum(b1) - pcum(b0)) / Math.max(1e-9, b1 - b0); return m > 0 ? 10 * Math.log10(m) : -200; };
+  const sm = smoothedAt;
   let bf = 0, bv = -Infinity;
   for (let k = 0; k <= 400; k++){ const f = 25 * Math.pow(10, k / 400); const v = sm(f); if (v > bv){ bv = v; bf = f; } }
   if (bv > -75) $('lowPeak').textContent = `${bf.toFixed(0)} Hz · ${noteName(bf)} · ${bv.toFixed(1)} dB`;
@@ -685,20 +701,60 @@ function averageSpectrum(dt){ // ~1.5 s power average, frame-rate independent
     acc += specP[i]; prefix[i + 1] = acc;
   }
 }
+// Layout auto-detect: the right reading gives a smooth waveform (little sample-to-sample jumping).
+let layout = 'interleaved', layoutVotes = 0;
+function roughness(sm, idx){ // second-difference energy / energy: grows ~f^4, so a 2x pitch error stands out (~16x)
+  let d = 0, e = 0, p1 = null, p2 = null;
+  for (const k of idx){ const v = sm[k]; e += v * v; if (p2 !== null){ const x = v - 2 * p1 + p2; d += x * x; } p2 = p1; p1 = v; }
+  return e > 0 ? d / e : NaN;
+}
+function detectLayout(sm, n){
+  if (n < 64) return;
+  const A = [], B = [];
+  for (let i = 0; i < n; i += 1){ A.push(2 * i); B.push(i); }
+  const ri = roughness(sm, A), rp = roughness(sm, B);
+  if (!isFinite(ri) || !isFinite(rp)) return;      // silence: no vote
+  if (ri > rp * 4) layoutVotes = Math.min(20, layoutVotes + 1);        // interleaved reading far rougher -> planar
+  else if (rp > ri * 4) layoutVotes = Math.max(-20, layoutVotes - 1);   // planar reading far rougher -> interleaved
+  const want = layoutVotes >= 5 ? 'planar' : layoutVotes <= -5 ? 'interleaved' : layout;
+  if (want !== layout){ layout = want; resetMax(); }
+}
+// debug capture: ?debug=1 records ~4 s of raw stream events for analysis
+const DEBUG = new URLSearchParams(location.search).has('debug');
+let dbg = [], dbgDone = false;
+function debugCapture(p, n){
+  if (!DEBUG || dbgDone) return;
+  if (!dbg.length && !/[^A=]/.test(p.d || '')){ setStatus('Debug: wacht op geluid… (speel de toon af)'); return; } // start at first non-silent chunk
+  dbg.push({ t: Math.round(performance.now()), pos: p.pos, rate: p.rate, n, keys: Object.keys(p), d: p.d });
+  if (dbg.length === 1) setStatus('Debug: opnemen…');
+  const frames = dbg.reduce((a, e) => a + e.n, 0);
+  if (frames >= 4 * 44100){
+    dbgDone = true;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(dbg)], { type: 'application/json' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'move-stream-debug.json';
+    a.textContent = '⬇ move-stream-debug.json downloaden'; a.style.cssText = 'display:block;padding:12px;margin:6px 0;background:#e8b04a;color:#1a1408;border-radius:8px;font-weight:700;text-align:center';
+    $('status').after(a);
+  }
+}
 function onPcm(data){
   let p; try { p = JSON.parse(data); } catch(_){ return; }
   const raw = atob(p.d || ''), n = raw.length >> 2;
   if (!n) return;
+  debugCapture(p, n);
   if (p.rate && p.rate !== ac.sampleRate){ ac.sampleRate = p.rate; initMoveMeter(p.rate); pixMap = null; }
   if (typeof p.pos === 'number'){
     if (nextPos !== null && p.pos !== nextPos){ gaps++; contig = 0; }
     nextPos = p.pos + n;
   }
   contig += n;
+  // decode all int16 samples, then work out the layout (interleaved L R L R… or planar LLL…RRR…)
+  const sm = new Int16Array(2 * n);
+  for (let k = 0, o = 0; k < 2 * n; k++, o += 2){ let v = raw.charCodeAt(o) | (raw.charCodeAt(o + 1) << 8); if (v & 0x8000) v -= 0x10000; sm[k] = v; }
+  detectLayout(sm, n);
+  const planar = layout === 'planar';
   const g = Math.pow(10, gainDb / 20), cp = [0, 0];
-  for (let i = 0, o = 0; i < n; i++, o += 4){
-    let l = raw.charCodeAt(o) | (raw.charCodeAt(o + 1) << 8); if (l & 0x8000) l -= 0x10000;
-    let r = raw.charCodeAt(o + 2) | (raw.charCodeAt(o + 3) << 8); if (r & 0x8000) r -= 0x10000;
+  for (let i = 0; i < n; i++){
+    const l = planar ? sm[i] : sm[2 * i], r = planar ? sm[n + i] : sm[2 * i + 1];
     const lf = g * l / 32768, rf = g * r / 32768;
     const al = lf < 0 ? -lf : lf, ar = rf < 0 ? -rf : rf;
     if (al > cp[0]) cp[0] = al; if (ar > cp[1]) cp[1] = ar;
@@ -742,7 +798,7 @@ setInterval(() => {
     setStatus(chunks ? 'Geen audio meer van de Move…' : 'Wacht op audio… Staat Mirror Display aan op de Move?');
   } else {
     const now = performance.now(), rate = framesIn / ((now - lastRateT) / 1000); framesIn = 0; lastRateT = now;
-    setStatus(`Move · binnen ${(rate / 1000).toFixed(1)}k/s` + (gaps ? ` · ${gaps} haperingen` : ''));
+    setStatus(`Move · binnen ${(rate / 1000).toFixed(1)}k/s · ${layout === 'planar' ? 'L|R-blokken' : 'L/R om en om'}` + (gaps ? ` · ${gaps} haperingen` : ''));
   }
 }, 1000);
 function start(){ return mode === 'move' ? startMove() : startUsb(); }
